@@ -28,9 +28,9 @@ warren@wpratt.com
 #define _analyzer_h
 #include "comm.h"
 
-// AetherSDR patch 25: most LO changes one FFT window can straddle.
+// AetherSDR patch B2: most LO changes one FFT window can straddle.
 #define dMAX_RETUNE_EV 64
-// AetherSDR patch 26: quick fill sizes, dQF_MIN << 0 .. dQF_LEVELS - 1.
+// AetherSDR patch B3: quick fill sizes, dQF_MIN << 0 .. dQF_LEVELS - 1.
 #define dQF_MIN		4096
 #define dQF_LEVELS	8
 
@@ -39,7 +39,7 @@ typedef struct _dp
 	int max_size;											// maximum fft size to be used
 	int max_num_fft;										// maximum number of LO positions per sub-span to be used
 	int max_stitch;											// maximum number of sub-spans to be concatenated
-	int plan_estimate;										// AetherSDR patch 24: plan this display's FFTs with FFTW_ESTIMATE (0 = upstream's FFTW_PATIENT)
+	int plan_estimate;										// AetherSDR patch B1: plan this display's FFTs with FFTW_ESTIMATE (0 = upstream's FFTW_PATIENT)
 															//		NOTE:  max_size, max_num_fft, and max_stitch MUST BE <= THE
 															//		CORRESPONDING VALUES IN <analyzer.h>!!
 	int num_fft;											// current number of ffts in use
@@ -162,7 +162,7 @@ typedef struct _dp
 	CRITICAL_SECTION cs_dmb;
 	// END CODE TO GET MAX FFT_BIN WITHIN A FREQUENCY RANGE
 
-	// AetherSDR patch 25: retune rotation (brick3-angelia, after the smooth
+	// AetherSDR patch B2: retune rotation (brick3-angelia, after the smooth
 	// pan / retune of the Jull1ano Thetis fork's analyzer.c). Every LO change
 	// is marked in the input sample stream; when an FFT window holds samples
 	// taken before the last change, those are frequency-rotated onto the
@@ -188,7 +188,7 @@ typedef struct _dp
 	double rt_pix_vhi[dMAX_PIXOUTS][dNUM_PIXEL_BUFFS];
 	CRITICAL_SECTION RetuneSection;
 
-	// AetherSDR patch 26: quick fill (brick3-angelia, after the Jull1ano Thetis
+	// AetherSDR patch B3: quick fill (brick3-angelia, after the Jull1ano Thetis
 	// fork's sm_quick_fill). After an LO change the part of the band the
 	// window's older samples cannot cover gets the spectrum of a short FFT of
 	// the newest samples (Welch, noise-matched to the main bins), until a full
@@ -232,27 +232,27 @@ void XCreateAnalyzer (	int disp,
 extern __declspec( dllexport )   
 void DestroyAnalyzer(int disp);
 
-// AetherSDR patch 24: nonzero plans this display's FFTs with FFTW_ESTIMATE.
+// AetherSDR patch B1: nonzero plans this display's FFTs with FFTW_ESTIMATE.
 extern __declspec( dllexport )
 void SetDisplayPlanEstimate(int disp, int estimate);
 
-// AetherSDR patch 25: retune rotation. iq_rate_hz is the real input rate;
+// AetherSDR patch B2: retune rotation. iq_rate_hz is the real input rate;
 // latency_ms the time from SetAnalyzerLo() to the first sample at that LO.
 extern __declspec( dllexport )
 void SetAnalyzerRetune(int disp, int enable, double iq_rate_hz, double latency_ms);
 
-// AetherSDR patch 25: the LO (Hz) just sent to the radio. Call from the
+// AetherSDR patch B2: the LO (Hz) just sent to the radio. Call from the
 // thread that feeds Spectrum0(), when the new LO goes out; pending_samples are
 // samples already received but not yet passed to Spectrum0() (older than the
-// change, so they come first). Patch 26: mode 1 = a pan's re-centre, 2 =
+// change, so they come first). Patch B3: mode 1 = a pan's re-centre, 2 =
 // another change, 3 = a band change (see the struct).
 extern __declspec( dllexport )
 void SetAnalyzerLo(int disp, double lo_hz, int pending_samples, int mode);
 
-// AetherSDR patch 25: GetPixels() plus the frame's tag: the LO it is computed
+// AetherSDR patch B2: GetPixels() plus the frame's tag: the LO it is computed
 // for (Hz, 0 = unknown) and the part of the band its samples cover, Hz
 // relative to that LO (vlo > vhi: too little, drop the frame).
-// Patch 26: qf_len / qf_mode, the quick fill in the frame outside vlo..vhi (0 = none).
+// Patch B3: qf_len / qf_mode, the quick fill in the frame outside vlo..vhi (0 = none).
 extern __declspec( dllexport )
 void GetPixelsRetune(int disp, int pixout, dOUTREAL *pix, int *flag,
 					 double *lo_hz, double *vlo_hz, double *vhi_hz, int *qf_len, int *qf_mode);

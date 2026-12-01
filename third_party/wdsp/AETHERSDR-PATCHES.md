@@ -1301,7 +1301,34 @@ stop-and-flush wait". With the patch, all of `wdsp_channel_test` passes.
 Drop this if upstream narrows the condition itself, or if `WdspChannel` ever
 clocks a stopping channel's ramp out before handing control to WDSP.
 
-## Patch 24 -- the panadapter analyzer's planner rigor is the display's choice (brick3-angelia)
+## Patch 24 — the FM squelch publishes whether its gate is open (#6552)
+
+`fmsq` keeps its gate in `a->state` and exposes no getter, so a host that
+wants to show the operator whether the FM squelch is open has nothing to
+read. Reading `state` from another thread would be a data race.
+
+The patch adds `long gatePublished` to `struct _fmsq` (`upstream/fmsq.h`).
+`xfmsq()` stores `state != MUTED` into it with `InterlockedExchange` once per
+processed block, after the per-sample loop; `flush_fmsq()` stores 0. The new
+`GetRXAFMSQGateOpen(channel)` (`upstream/fmsq.c`, declared in `upstream/wdsp.h`,
+`upstream/fmsq.h` and `include/aether_wdsp.h`) reads it with the port's
+`InterlockedAnd(&x, ~0L)` atomic-load idiom, the same as
+`GetRXAWBFMStereoIndicator`, and takes no lock. INCREASE, UNMUTED, TAIL and
+DECREASE all pass audio and count as open. A stage that is not running does
+not update the value, so the caller reads it only while it has the stage
+running. `create_fmsq()` allocates with `malloc0`, so a new stage reads 0.
+
+Marked `// AetherSDR patch 24` in `upstream/fmsq.c` and `upstream/fmsq.h`.
+
+**Covered by** `wdsp_channel_test` (the FM squelch gate checks): noise alone
+closes the gate at level 100 and opens it at level 1, read through this
+getter.
+
+**Upstream status.** Not reported.
+
+Drop this if upstream adds an equivalent getter.
+
+## Patch B1 -- the panadapter analyzer's planner rigor is the display's choice (brick3-angelia)
 
 `SetAnalyzer()` planned both of a display's FFTs with `FFTW_PATIENT`. That is
 free once FFTW's wisdom holds the size, and minutes when it does not: a
@@ -1317,13 +1344,13 @@ plan still takes wisdom when the size has some, and costs a display FFT some
 speed when it has none, which a panadapter can afford: `AnanPanAnalyzer` sets
 it and so changes the FFT size live, in milliseconds.
 
-Marked `// AetherSDR patch 24:` in `upstream/analyzer.c` and `upstream/analyzer.h`.
+Marked `// AetherSDR patch B1:` in `upstream/analyzer.c` and `upstream/analyzer.h`.
 
 **Upstream status.** Not reported.
 
 When updating WDSP, keep this unless upstream offers its own planner flag.
 
-## Patch 25 -- retune rotation: a panadapter drag that moves the DDC stays one clean spectrum (brick3-angelia)
+## Patch B2 -- retune rotation: a panadapter drag that moves the DDC stays one clean spectrum (brick3-angelia)
 
 A drag at a wide view moves the DDC every few milliseconds, while one
 analyzer FFT window spans up to 683 ms (262144 points at 384 ksps). Each
@@ -1357,15 +1384,15 @@ below the carrier with the latency right, against misplaced carriers in most
 frames without the patch; a latency 1.5-6 ms off leaves a skirt about 21-25 dB
 down. Not yet measured on a radio.
 
-Marked `// AetherSDR patch 25` in `upstream/analyzer.c` and `upstream/analyzer.h`.
+Marked `// AetherSDR patch B2` in `upstream/analyzer.c` and `upstream/analyzer.h`.
 
 **Upstream status.** Not reported.
 
 When updating WDSP, keep this unless upstream's analyzer learns about LO changes itself.
 
-## Patch 26 -- quick fill: the part a pan's re-centre uncovers shows at once (brick3-angelia)
+## Patch B3 -- quick fill: the part a pan's re-centre uncovers shows at once (brick3-angelia)
 
-After a DDC re-centre the window's older samples (rotated by patch 25) cover
+After a DDC re-centre the window's older samples (rotated by patch B2) cover
 only the old span; the newly received part waited a whole FFT window (683 ms
 at 262144 points and 384 ksps). Ported from the aether-ui Thetis fork's
 `sm_quick_fill` (commits 053d9c1, 41b10c1, 798afab):
@@ -1393,14 +1420,14 @@ shows 53 ms after the change (4096 points), sizes grow to 65536, the full
 window takes over at 725 ms; the quick part's noise floor within 0.6 dB of
 the real part's. A band change shows nothing until the first full window.
 
-Marked `// AetherSDR patch 26` in `upstream/analyzer.c` and `upstream/analyzer.h`.
+Marked `// AetherSDR patch B3` in `upstream/analyzer.c` and `upstream/analyzer.h`.
 
 **Upstream status.** Not reported.
 
-## Patch 27 -- `SetAnalyzer` keeps the input ring when only the cut moves (brick3-angelia)
+## Patch B4 -- `SetAnalyzer` keeps the input ring when only the cut moves (brick3-angelia)
 
 `SetAnalyzer` stopped the workers and reset the input ring on every call, so
-re-aiming a zoomed view after a pan threw away the samples patches 25 / 26
+re-aiming a zoomed view after a pan threw away the samples patches B2 / B3
 work from and blanked the display for a whole window. When retune rotation is
 on and only `fscLin` / `fscHin` change (same FFT, window, overlap, pixel count,
 one sub-span, one LO position), it now waits for the frame in flight, sets the
@@ -1411,6 +1438,6 @@ dispatcher. As the fork's view-only fast path in its `SetAnalyzer`.
 Offline: after the cut of a 262144-point analyzer moved, the next frame came
 11 ms later (a reset takes ~682 ms).
 
-Marked `// AetherSDR patch 27` in `upstream/analyzer.c`.
+Marked `// AetherSDR patch B4` in `upstream/analyzer.c`.
 
 **Upstream status.** Not reported.

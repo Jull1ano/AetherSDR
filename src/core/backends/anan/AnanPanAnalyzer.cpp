@@ -111,7 +111,7 @@ std::unique_ptr<AnanPanAnalyzer> AnanPanAnalyzer::create(int disp, const Setting
 
     Settings checked = settings;
     checked.window = std::clamp(checked.window, 0, kWindowCount - 1);
-    // Estimated plans (WDSP patch 24): a display FFT does not need a measured
+    // Estimated plans (WDSP patch B1): a display FFT does not need a measured
     // one, and it is what lets setFftSize() change the size live.
     SetDisplayPlanEstimate(disp, 1);
     std::unique_ptr<AnanPanAnalyzer> a(new AnanPanAnalyzer(disp, checked));
@@ -164,7 +164,7 @@ void AnanPanAnalyzer::applySettings()
     m_windowHigh = 1.0 - clipHigh / bins;
     {
         // Plans when the FFT size changes: at create() and in setFftSize().
-        // Estimated plans (WDSP patch 24), so this is milliseconds.
+        // Estimated plans (WDSP patch B1), so this is milliseconds.
         auto lock = WdspChannel::fftwSetupLock();
         SetAnalyzer(m_disp,
                     1,                  // one pixel output
@@ -192,7 +192,7 @@ void AnanPanAnalyzer::applySettings()
     SetDisplayNormOneHz(m_disp, 0, 1);
     SetDisplaySampleRate(m_disp, m_settings.normPoints > 0 ? m_settings.normPoints
                                                            : m_settings.numPoints);
-    // WDSP patch 25: retune rotation, with the real input rate (the display
+    // WDSP patch B2: retune rotation, with the real input rate (the display
     // "sample rate" above is the point count). Its LO history survives
     // SetAnalyzer(), which only empties the input ring.
     double latencyMs = m_settings.retuneLatencyMs;
@@ -298,7 +298,7 @@ void AnanPanAnalyzer::setViewAndPoints(double viewLow, double viewHigh, int poin
         return;
     }
     // brick3-angelia: only the cut moved (a pan of a zoomed view) -- WDSP
-    // patch 27 keeps the input ring then, so the staged block stays too.
+    // patch B4 keeps the input ring then, so the staged block stays too.
     const bool cutOnly = points == m_settings.numPoints && normPoints == m_settings.normPoints;
     m_settings.viewLow = viewLow;
     m_settings.viewHigh = viewHigh;

@@ -453,7 +453,7 @@ private:
     // leaves the captured band shows nothing past its edge until the DDC
     // re-centres on the view once, when the drag has rested kPanRestRetuneMs
     // (a release is a rest too). That re-centre is the only LO change marked
-    // as a pan, so the analyzer may quick-fill it (WDSP patch 26).
+    // as a pan, so the analyzer may quick-fill it (WDSP patch B3).
     bool m_pendingViewDrag = false;       // the request being committed is a drag
     bool m_panRetunePending = false;      // the view has left the band under a drag
     bool m_panRetuneArmed = false;        // the next DDC frequency sent is a pan's re-centre

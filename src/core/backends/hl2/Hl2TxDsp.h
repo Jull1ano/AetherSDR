@@ -54,7 +54,11 @@ public:
     struct Config {
         int inputSampleRateHz = 24000;    // AudioEngine TX audio rate
         int outputSampleRateHz = 48000;   // EP2, fixed
-        int dspBlockSize = 512;           // input samples per WDSP block
+        // Input samples per WDSP block: 10.67 ms at 24 kHz. The start of every
+        // over waits one block each for the fill, the TXA output pre-load and
+        // bp0's partition delay, so the block is kept short (#6052);
+        // kTxFilterTaps is independent of it.
+        int dspBlockSize = 256;
         WdspChannel::Mode mode = WdspChannel::Mode::Usb;
         // SSB transmit passband. Narrower than the RX default on purpose:
         // splatter outside this is other people's problem, not ours.
@@ -72,13 +76,19 @@ public:
         // (Hl2TxLevelPolicy.h, +40 dB), not here. Fast attack, slow release, so
         // over-level input is limited rather than flat-topped by the clamp.
         bool alcEnabled = true;
-        double alcTargetPeak = 0.85;   // leave headroom below clipping
+        // 0.95 keeps the peak into TXA's own ALC (threshold 0.99742) below it in
+        // every mode, so WDSP's ALC stays a safety net: TXA's AM/DSB/FM bandpass
+        // (100..3000 Hz) lifts a voice peak x1.034, so 0.98 would make it act and
+        // the ceiling is ~0.965. Nothing reaches the int16 clamp (max |I|,|Q| 0.953).
+        double alcTargetPeak = 0.95;
         // No attack constant: each sample that needs the reduction has it
         // (Hl2TxAlc.h), so nothing overshoots into the hard clamp.
         double alcReleaseSec = 0.500;  // slow enough not to pump between words
     };
 
     Q_INVOKABLE bool configure(const Config& config, std::string* error = nullptr);
+    // Applied at once. Hl2Backend refuses both while keyed: in the TXA build a
+    // mid-over bandpass swap splatters.
     Q_INVOKABLE void setMode(WdspChannel::Mode mode);
     Q_INVOKABLE void setFilter(double lowHz, double highHz);
     // Linear gain applied to the audio before modulation. 1.0 = unity.
@@ -111,6 +121,12 @@ public:
     // The WDSP-allocated channel id, or -1 when this build has none.
     [[nodiscard]] int wdspChannelId() const noexcept;
     [[nodiscard]] const WdspChannel::Config* channelConfig() const noexcept;
+    // The TXA channel PureSignal calibrates and corrects (Hl2PureSignal), or
+    // null in the phasing build and before the first configure(). Same thread
+    // as this object only; configure() may replace it, which bumps
+    // modulatorGeneration() so the controller can re-seed the new one.
+    [[nodiscard]] WdspChannel* pureSignalChannel() noexcept;
+    [[nodiscard]] unsigned long long modulatorGeneration() const noexcept { return m_modulatorGeneration; }
 
 #if AETHER_HL2_TX_TXA
     // The TXA channel config buildModulator() opens, as a pure function of
@@ -137,6 +153,11 @@ public:
     }
 #endif
 
+    // TXA build: longest wait for the worker before the head block is dropped,
+    // 21.33 ms at 24 kHz or one block period if longer. Set in time, not in
+    // blocks: the prime margin (42.67 ms) covers the wire while the block waits.
+    static constexpr std::size_t kExchangeStallSamples = 512;
+
     // Blocks the modulator could not place on the wire since configure(): each
     // non-Ok WdspChannel::processIq in the TXA build, always 0 in the phasing
     // build. Surfaced in the log and health snapshot. Read on the I/O thread,
@@ -144,7 +165,7 @@ public:
     [[nodiscard]] unsigned long long modulatorFaultBlocks() const noexcept;
     [[nodiscard]] unsigned long long modulatorBlocks() const noexcept;
     // The part of modulatorFaultBlocks() dropped unexchanged because the worker
-    // had not produced the previous block's output within a block period (TXA
+    // had not produced the previous block's output within exchangeStallNs() (TXA
     // build; 0 in the phasing build). A drop means the worker was starved; any
     // other fault means the exchange gate failed.
     [[nodiscard]] unsigned long long modulatorStallDrops() const noexcept;
@@ -175,8 +196,10 @@ public slots:
     void processAudioBlock(const std::vector<float>& mono,
                            TxAudioSource source,
                            const TxCoordinator::Context& context);
-    // Drop anything buffered — on unkey, so the next transmission does not
-    // start with the tail of the previous one.
+    // Ends the over: drops anything buffered and stops the channel, so the next
+    // transmission does not start with the tail of this one. Hl2Backend posts it
+    // at unkey, and at a re-key whose unkey cleanup was skipped (#7216);
+    // processAudioBlock() runs it on a new context.
     void reset();
 
 signals:
@@ -225,6 +248,7 @@ private:
     bool m_sourceChangeWarned = false;   // one warning per transmission
     int m_upsample = 2;
     Hl2TxAlc m_alc;              // level chain; its gain carries across blocks
+    unsigned long long m_modulatorGeneration = 0;
 
     std::vector<float> m_inBuffer;      // pending input audio
     // Levelled audio for one call: the hand-off point between the shared level
@@ -253,8 +277,8 @@ private:
     unsigned long long m_txBlocks = 0;
     unsigned long long m_txFaultBlocks = 0;
 
-    // Exchange pacing. One capture delivery can carry several blocks (two per
-    // delivery at 24 kHz), and a back-to-back exchange underruns. Levelled
+    // Exchange pacing. One capture delivery can carry several blocks (four per
+    // Qt delivery from a 24 kHz device), and a back-to-back exchange underruns. Levelled
     // audio waits here; a block is exchanged only when outputReady() says the
     // previous block's output is out, and a 1 ms timer retries the rest. A head
     // block still not ready after exchangeStallNs() is dropped, not exchanged.
@@ -270,9 +294,10 @@ private:
     // never inherits a deadline from the previous one.
     QElapsedTimer m_headWait;
     unsigned long long m_txStallDrops = 0;
-    // Queue depth, in blocks, above which the stage warns that it is being fed
-    // faster than the channel drains. Warned once per excursion.
-    static constexpr std::size_t kPendingWarnBlocks = 4;
+    // Queue depth, in input samples, above which the stage warns that it is
+    // being fed faster than the channel drains: 85.33 ms at 24 kHz, set in time
+    // so it does not follow the block. Warned once per excursion.
+    static constexpr std::size_t kPendingWarnSamples = 2048;
     bool m_pendingWarned = false;
     std::function<bool(bool)> m_outputReadyProbe;
 #else

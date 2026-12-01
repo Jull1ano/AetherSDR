@@ -8,6 +8,251 @@ Format follows [Keep a Changelog](https://keepachangelog.com/).
 
 ## [Unreleased]
 
+## [v26.12.1] — 2026-11-29
+
+### AetherFT8 decodes on the radio · IC-705 support · station antenna switching · receive-only remote engines
+
+76 merged changes from 14 human contributors and AetherClaude within that total. The experimental AetherFT8 receiver keeps decoding on a FlexRadio after the desktop disconnects. The IC-705 graduates to Supported, external station switches appear in the RX and TX antenna menus, and a new panadapter lock keeps the display in place while you tune. AetherModem can read an HF Gateway, and a desktop can pair with a receive-only remote aetherd engine.
+
+### AetherFT8 and other digital modes
+
+- **AetherFT8, an experimental receive-only decoder that runs on the radio (#7327).** Install and configure it from **Tools → Waveforms**. It runs as a legacy waveform on FLEX-6000 and as a container on FLEX-8000 and Aurora. It uses a dedicated slice and DAX channel on the local FlexRadio. AetherSDR's SpotHub FT8 tab reads its decodes and plots stations on the panadapter. The receiver runs independently after you disconnect. Busy bands can push decoding past its capture budget, and running it alongside AetherWSPR on a FLEX-6300 can cause missed cycles.
+- **AetherModem gains a receive-only HF Gateway tab.** Operators can connect to a gateway, see connection health and opt into Mercury’s passive monitor. The work includes the host interface, connection settings and client (#7298, #7299, #7300).
+- The RTTY decoder retains its sensitivity setting when the pan changes (#7533). A WSPR beacon is refused with an explanation when the host transmit time-out is shorter than one frame (#7639).
+
+### Station devices and panadapters
+
+- **Station antenna switches in the RX ANT and TX ANT menus (#7416).** Each configured switch gets its own submenu, starting with the microHAM Trio. The Trio also has a setup and status page under Peripherals (#7239). Antenna Genius supports separate RX and TX selections (#7523).
+- The Elecraft KPA1500 gains UDP control and TX tracking, along with Find and Wake-on-LAN (#6789). Serial-device startup preserves the saved connection choice and reports an open failure (#7241).
+- **Lock view (#7359).** Hold a panadapter's displayed frequency range in place while tuning. **Link Rates** applies the FFT frame rate and waterfall rate across open panadapters (#7539). Spot markers can be toggled per panadapter (#7535).
+- Fast pan following scrolls the waterfall smoothly, and a retune repaints just the frequency overlay (#7532, #7534). A refused close keeps the pan's Center Lock and saved preference. Switching to a smaller layout counts only successful closes and arranges the pans still open (#7607, #7606).
+- On Windows, screen readers report pan controls as L/C/R, and partially entered Delay, Sidetone and APF values revert when focus leaves the field. Accessibility tests cover the pan control's state and name (#7522, #7592). About credits the propagation and AetherMap data sources (#7538).
+
+### Icom, ANAN and FlexRadio
+
+- **The IC-705 is now Supported (#7600).** The radio chooser reflects its status. Tune works again for synced IC-705 memories, and attenuation follows the confirmed RX frequency while live meters keep priority (#7626, #7596).
+- The experimental IC-7110 connection supports receive, MAIN tuning and selection of the MAIN or SUB scope (#7507). Icom panadapter WNB controls follow backend support, and the LAN AF/IF warning timer starts when the menu read goes out (#7598, #7631). Radio certification preserves Icom monitor and squelch settings and records keyed watts and audio (#7597).
+- ANAN gains a second receiver on DDC3 (#7372). ANAN receive audio is centered in both channels in every mode. RTL-SDR does the same in SSB and CW with binaural audio off (#7609).
+- FlexRadio firmware updates find the MD5 files through FlexRadio's media API (#7610). External DAX PTT and Flex digital-mode MOX work again (#7550). A refused DAX-audio key-up explains when its TX stream has been deselected (#7646).
+
+### Hermes-Lite 2
+
+- Host CW edges land at the intended EP2 sample. Late key-downs account for how far they missed the timing anchor, and break-in hang counts from the frame where a late key-up reaches the air. A new key-down during the hang can re-raise MOX, and a late manual-MOX key-up waits for the envelope to fall (#7245, #7604, #7603, #7572, #7602).
+- TX mode, filter and slice changes are refused while keyed. A TX receiver whose DSP fails to initialize ends its over before handing the modulator to the next receiver (#7553, #7593). The TX ALC target is 0.95, bringing drive up about 1 dB while staying below WDSP's ceiling (#7599).
+- The receive AGC-T upper range reaches a 90 dB ceiling. Auto RF gain counts failed probes at the correct offset and requires a 30-second confirmation before releasing gain (#7537, #7511). The replay inputs and generators are included in the test tree (#7564, #7577).
+- With binaural audio off, receive audio is centered in all modes. The multi-slice speaker mix uses a limiter, and PC mic gain no longer attenuates radio-side modulation (#7528, #7536, #7526). A keyed spectrum gap preserves the DC estimates and TX/RX state (#7520).
+- Connections to a simulator on the same machine bind to the requested local address (#7638). The user guide now tracks the remaining RF1 measurement under its current issue (#7645).
+
+### Audio and client integrations
+
+- **Bluetooth headset receive audio (#7619).** A mono-only output opens in mono, and changing the selected device retries a failed open.
+- TCI clients that opt into the AetherSDR extension set can read `tx_power_max`, the transmit ceiling at the active frequency (#7516). The user guide explains the extension process and the policy for legacy commands (#7612, #7605).
+- When a TCI route closes while an HL2 is keyed, teardown waits for unkey, returns transmit ownership to VFO A and then closes the pan it created (#7594). AGC-T calibration gains a TCI audio source (#7388).
+
+### Remote engines and automation
+
+- A desktop can pair with a receive-only remote aetherd engine. Pairing provides tuning and receive controls. Audio and spectrum streaming remain future work. LAN discovery advertises its TLS listener, and the desktop can serve its own radio on the local aetherd control socket (#7339, #7340, #7341, #7369).
+- The Flex backend owns its LAN connection lifecycle and command/reply handling (#7361, #7368). The tailnet shim advertises radios to other tailnet devices and is pinned to 0.5.5 (#7346, #7552).
+- Orbit reports MCP activity through the bridge, and the bridge returns the reason when a pan close is refused (#7509, #7608). Radio certification correlates keyed SWR gate clears with meter receipts (#7068).
+
+### Project and packaging
+
+- Linux CI builds once on main while keeping a full-suite verdict for every commit. Cache-cap guidance now matches the build layout (#7332, #7588). Windows pins sccache with a versioned cache key and uses Store CLI 0.4.2 for its developer test flight (#7556, #7544).
+- Update-manifest jobs defer to an active build. The publisher runs trusted code, and update-signing deploys from main (#7424).
+- The sanitizer tests share one detection header and account for HL2 host-text timing jitter. The Flex remote-audio RX fixture starts its command session before testing (#7641, #7632, #7582).
+
+### Contributors
+
+Thanks to **@on8st** (27 commits — Hermes-Lite 2 CW, audio and gain control, Trio switching, pan close handling and TCI), **@ten9876** (17 commits — maintainer, remote aetherd, HF Gateway, Bluetooth RX audio, CAT and CI), **@jensenpat** (10 commits — Icom support and certification, Orbit and CI), **@nigelfenton** (4 commits — AetherFT8, accessibility and DAX key-up messages), **@chibondking** (3 commits — panadapter rates and redraws, and waterfall tracking), **@Ozy311** (3 commits — RTTY sensitivity, RadioCert SWR evidence and data-source credits), **@NF0T** (2 commits — Flex firmware hash discovery and CI cache guidance), **@rfoust** (2 commits — Flex LAN sessions and command dispatch), **@WA8PAM** (2 commits — per-pan spot markers and TCI audio for AGC-T calibration), **@K5PTB** (1 commit — tailnet radio discovery), **@kw4ex** (1 commit — Elecraft KPA1500 network controls), **@m1dst** (1 commit — split RX and TX selection for Antenna Genius), **@quelleck** (1 commit — panadapter Lock view), **@tropo1234** (1 commit — ANAN RX2) and **@aethersdr-agent** (1 commit — AetherClaude orchestrator, serial-port connection reporting). Counts cover primary commit authors. Co-author credit remains in the commit history.
+
+Welcome to first-time contributor **@kw4ex**!
+
+73, Pat KI6BCJ & Codex (AI dev partner)
+
+## [v26.11.4] — 2026-11-22
+
+### PureSignal on the Hermes-Lite 2 · a host transmit time-out on every keying path · WSJT-X Rx/Tx markers on the panadapter · Copy Assist live preview · TCI gains IQ from the HL2 and an opt-in AetherSDR extension set · a release page that carries only what you download
+
+79 merged changes from 16 human contributors and three Dependabot updates within that total. The Hermes-Lite 2 gains PureSignal adaptive predistortion, noise reduction and auto notch, and a receiver that no longer drowns in its own transmit. This station's transmissions, whatever keyed them, are now bounded by a host time-out, on by default at 180 s, and a phone-mode unkey can wait for the speech tail to air. WSJT-X's Rx and Tx frequencies show on the panadapter, Copy Assist shows provisional text while it decodes, and TCI clients get IQ from the HL2 and an opt-in set of AetherSDR controls. This is also the first release whose GitHub page carries only what people download; signatures, symbol archives and the Store upload are on updates.aethersdr.com.
+
+### Transmit
+
+- **A host transmit time-out (#7404), on by default at 180 s.** One timer bounds this station's transmissions, whatever keyed them. When it expires it unkeys, says so, and stays latched until every input that held a key has let go and a new key-down arrives. On a FlexRadio its initial default is never shorter than the radio's own timeout. Set 15 to 1800 s, or turn it off, on Radio Setup's Transmit page (RFC #7021).
+- **TX off delay (#7059).** An optional hold, 0 to 2000 ms and off by default, keeps the radio keyed after a phone-mode PTT release so speech still on its way to the radio airs. A PC mic goes silent 300 ms into the hold.
+- A station key objection can refuse any key-on this application starts; no device registers one yet (#7338). A TCI client that owns PTT and stops answering keepalives is dropped after 15 s, and the radio unkeys (#7402). TCI sends `tx_sensors` during tune and radio-keyed TX (#7052).
+- The bridge's TX permission gates keying only; RF and Tune power are drive, bounded by the power ceiling on every bridge route (#7414, #7417).
+
+### Hermes-Lite 2
+
+- **PureSignal (#7018, #7087).** Adaptive predistortion through WDSP's `calcc` stage, with its own applet, and a warning when the feedback attenuation runs out, as with an external amplifier's sampler.
+- **A receiver that survives its own transmit.** With PureSignal off, the gateware caps keyed receive gain at +8 dB; lower gains stay unchanged (#7401). With PureSignal on, PureSignal controls keyed gain instead. The pan's DC removal uses a running estimate, removing the center line while transmitting (#7405).
+- **Noise reduction and auto notch** in the HL2's receive channel (#7423). PA current in amps in Radio Health, not yet checked against an ammeter (#7435), and the IO board's status on the HL2 Hardware page (#7436).
+- The HL2's own PTT keys host modulation in voice modes (#7067). `rigctl` `send_morse` sends CW text through the host keyer when the radio has no text buffer (#7106). A host CW text engine behind CWX is in place, which no surface reaches yet (#7335, #7347, RFC #7146).
+- A same-radio reconnect keeps the pan center (#7374), a simulator on 127.0.0.1 connects again (#7441), discovery keeps its sockets instead of freezing the GUI on macOS (#7478), the 5 W rating is declared when transmit is offered (#7510), and aetherd reaches the HL2's receive DSP and RF gain (#7336).
+
+### Panadapter, decoders and Copy Assist
+
+- **WSJT-X Rx/Tx markers (#6999).** Right-click a panadapter and turn on **Show WSJT-X Rx/Tx Frequency** to see each WSJT-X instance's receive and transmit offsets as live brackets on the panadapter and waterfall (RFC #5586).
+- **Copy Assist live preview (#7223).** Gray provisional text while the selected model decodes, from a sherpa-onnx streaming recognizer (English only) on every platform, or Apple's on-device recognizer on macOS 26 and later (RFC #7193).
+- CWX macros take `{CALL}`, filled by double-clicking a callsign in the CW decoder (#7213). The CW decoder's Sens follows it to another pan (#7394, #7485).
+- RTTY: pane colors, LOCKED and the level bar follow copy quality (#7427), the decoder idles while Mark or Space is at or below 0 Hz (#7390), and the demo radio has RTTY test stations (#7426).
+- The FM squelch threshold follows the receive filter width, and the SQL slider shows the gate (#7321). AetherDSP noise reduction runs only in analog voice modes (#7205).
+
+### TCI and CAT
+
+- **IQ from host-demodulating radios (#6859, #7412).** An HL2 now streams receiver IQ to TCI clients, and a backlog no longer retires every client (RFC #6863).
+- **An opt-in AetherSDR extension set (#7185, RFC #7181).** A client sends `aethersdr_ext_enable:true;` and gets a capability list; before that, nothing changes on the wire. It carries RF gain, automatic RF gain and front-end overload (#7196, #7472), RX and TX antennas (#7197), span (#7199), the TX passband (#7191) and HL2 hardware settings (#7198).
+- `hw_sensors_enable` / `hw_sensors` from TCI 2.1, from the radio's declared vitals (#7180).
+
+### FlexRadio, diversity and accessories
+
+- Diversity pairs are matched by the radio's `diversity_index`, so tuning one of two pairs no longer moves the other (#7376); their flags are ordered by role (#7450) and stay on opposite sides in RTTY (#7491). A memory recall makes its target slice active first, so only that slice moves (#7502).
+- A radio that refuses `sub dvk all` gets the local voice keyer (#7200). Restart is dimmed on a FLEX-6000, whose firmware refuses it (#7406). WNB-only pan status no longer floods the command log (#7204).
+- Remote Access installs shim 0.5.4, whose `info` reply names the tailnet address, so a client that connects to that reply's address works over the tailnet (#7345, #7487).
+- A passive **KPA** status indicator for the KPA500 (#7315); TGXL and PGXL indicators use theme tokens, with STANDBY lit amber (#7313); the TGXL applies direct state and restores its mode controls (#7227).
+- AetherGPS installs from the Waveforms window's **Install…** menu and is listed as installed (#7457).
+- The IC-9700 publishes its own mode list, read from its own CI-V guide (#7363). The ANAN bounds FM receive audio with WDSP's FM limiter (#7409).
+
+### Interface and accessibility
+
+- A button's tooltip names its bound key, read from the action registry (RFC #5484) (#7308). AetherRX sits beside AetherTX in the Tools menu (#7413).
+- The Aetherial knobs are usable with a screen reader (#7400), and TUNE and ATU announce what they do and why they are dimmed (#7467).
+- On Windows 11, the white outline around the frameless main window is gone (#7429). The CW sidetone pan reads L/C/R, and Speed and Pitch drop an unfinished entry on focus-out (#7490). Log highlighting follows the theme (#7206). SmartMTR uploads only the label pixels that changed (#7371).
+
+### Stability and structure
+
+- The RTL-SDR driver drains its USB transfer callbacks before cancellation teardown, fixing a crash there (#7399). Quitting no longer touches freed slices while a local transmit is held (#7482).
+- A family-neutral signal release and engine "host offers transmit", with EB3 scanning `src/aetherd` (#7411). `radiocert` no longer reports a measurement that never happened (#7337).
+- The AX.25 WAV tools reject sample rates below 10 Hz instead of looping forever (#7512).
+
+### Project and packaging
+
+- Release builds fetch ONNX Runtime 1.27.0 from this repository's release, after the upstream download started returning 404 (#7451). The RTL cache keys hash the patch helper (#7484).
+- CI: Windows' sccache is keyed by MSVC version (#7442), the test tree compiles once on `main`, in Full Suite (#7443), and shared GUI, theme and resource sources compile once for the tests (#7444).
+- `github/codeql-action` (#7499), `hendrikmuhs/ccache-action` 1.2.26 (#7500) and `actions/setup-go` 7.1.0 (#7501).
+
+### Contributors
+
+Thanks to **@on8st** (33 commits — the TCI extension set and hardware sensors, the host transmit time-out, the HL2's +8 dB transmit hold, NR and ANF, PA current, IO board status and DC removal, the host CW text keyer, bridge power-ceiling routes, keepalive and IQ backlog fixes, tooltip key names and the FM squelch), **@ten9876** (8 commits — maintainer; the ONNX Runtime fetch, CI build time, AetherGPS from the Waveforms menu, shim 0.5.4 and the CW Sens follow-up), **@oz457** (5 commits — PureSignal for the HL2, TCI IQ from the HL2, HL2 hardware PTT and TCI `tx_sensors`), **@skerker** (5 commits — CWX `{CALL}`, RTTY copy-quality indicators, the idle decoder, demo RTTY stations and CW Sens), **@jensenpat** (5 commits — the RTL-SDR teardown crash, accessible Aetherial knobs, AetherDSP mode gating, log highlighting and WNB log noise), **@nigelfenton** (4 commits — the IC-9700 mode list, FLEX-6000 Restart, diversity flags in RTTY and the sidetone pan), **@WA8PAM** (3 commits — WSJT-X Rx/Tx markers, the KPA500 indicator and TGXL/PGXL tokens), **@K5PTB** (3 commits — Copy Assist live preview, the tailnet address in `info` and the DVK fallback), **@blfuller12345-collab** (3 commits — diversity pairing and order, and memory recall on the right slice), **@ezypezy22** (1 commit — TX off delay), **@Jacob-Met** (1 commit — SmartMTR label uploads), **@m1dst** (1 commit — TGXL direct state), **@marceaupatu123** (1 commit — AX.25 WAV sample rates), **@NF0T** (1 commit — the RadioModel teardown), **@Ozy311** (1 commit — the Windows 11 outline) and **@shadowdoc** (1 commit — HL2 discovery sockets). Dependabot contributed three dependency updates. Counts cover primary commit authors; co-author credit remains in the commit history.
+
+Welcome to first-time contributors **@blfuller12345-collab**, **@marceaupatu123**, **@shadowdoc**!
+
+73, Jeremy KK7GWY & Claude (AI dev partner)
+
+## [v26.11.3] — 2026-11-15
+
+### A connection workspace with Locations and operator profiles · new keyboard and MIDI actions from one registry · the Hermes-Lite 2 is Supported · IC-7610, IC-7760 and IC-7851 dual receive · AetherTX leads with Tube and ends in a look-ahead limiter · updates served from updates.aethersdr.com · Flex status and remote aetherd clients behind typed contracts
+
+154 merged changes from 15 human contributors, AetherClaude and nine Dependabot updates within that total. Connecting to a radio moves into one workspace with Locations, operator profiles and SmartLink accounts, with two recent-radio shortcuts in the title bar and a confirmed handoff when you switch. Dozens of new actions, for slices, panadapters, memories, antennas, filters and transmit, can be bound to a key and a MIDI control. The Hermes-Lite 2 is Supported in the desktop application, three more Icom models arrive with shared dual-receiver support, and AetherTX drops its gate and de-esser for a Tube-first chain that ends in a look-ahead brickwall limiter, on by default. The in-app updater learns to fetch from updates.aethersdr.com; this release's page keeps every file, and the smaller page starts with v26.11.4. Underneath, every Flex status line now enters through one fenced ingress as typed observations, and aetherd gains receive-only remote clients with pairing.
+
+### Connecting, operators and controls
+
+- **One connection workspace (#6885, #6889).** Radios are saved under **Locations** (Home to start, with POTA, Club, Cabin and RV as suggestions), each saved path keeping its interface, Icom ports, credential and low-bandwidth setting, including for startup auto-connect. **Operators…** creates and selects operator profiles, and **Accounts…** manages SmartLink accounts. Connecting to a nearby or SmartLink radio no longer saves it; **Save selected radio to location** does. The title bar keeps two recent-radio shortcuts and a drawer with every other radio, and switching radios is an explicit, confirmed handoff that never mislabels the live session.
+- **New keyboard and MIDI actions from one registry (#7285).** Band and mode stepping and band-stack recall, slice selection, copy and swap, panadapter selection and span presets, memory and global-profile recall, RX and TX antenna selection, filter widths and DSP levels, RIT/XIT steps, RF power, mic level, ATU and keyer actions can each be bound to a key and a MIDI control. Actions are declared once in a registry, so no saved binding moves, and an action the radio or the current state cannot perform refuses with a screen-reader-announced notice.
+- Left and right Ctrl, Shift and Alt bind separately for keyboard paddles; a side with no binding of its own falls back to the plain modifier (#7357).
+- A **Band** applet with a six-column grid of band buttons, behind a **BAND** toggle that is off by default (#7254).
+- The Digital Voice Keyer opens from **Tools → Digital Voice Keyer**, and its source is chosen from a ⚙ button on the panel (#7157).
+- The CTR2 relay serves several USB controllers at once, for example an AetherCTR2 and an AetherKnob, each as its own client of the radio (#7133).
+- The LP-100A applet reads a meter plugged into a FlexRadio's own USB port through the radio's USB passthrough cable (#7265).
+
+### AetherTX
+
+- **Tube leads the chain, and the gate and de-esser are retired (#7348).** The default order is Tube → EQ → Compressor → Exciter → Reverb, and RN2 moves to the Tube page, still running ahead of every stage. An order left at the old default takes the new one, an order you chose keeps its order, and if you had the TX gate on, RN2 is switched on in its place. AetherRX keeps its gate.
+- **Final Output's LIM is a look-ahead brickwall, on by default at −0.5 dB (#7355, `b17f1af7e`).** It delays the signal by an adjustable look-ahead (0 to 5 ms, 1.5 ms by default) so the gain ramps down ahead of a peak, and the output stays under the ceiling. While LIM is on, it adds the selected look-ahead to transmit latency (1.5 ms by default).
+- The chain order is packed in 4-bit slots, so a chain longer than eight stages is no longer cut silently (#7329).
+
+### FlexRadio
+
+- **NTP setup is redesigned (#7253)** as ten numbered server tabs over a compact live dashboard: the selected reference, source health, upstream stratum, reach, the last eight polls and the onboard GPSDO. FLEX-6000 radios on firmware 4.3.16 now get the page too (#7143).
+- **AetherGPS shares the radio's gpsd on the LAN (#7271).** A small relay on a FLEX-8000 serves the radio's per-satellite GPS data, and AetherGPS gains a Sky View (RFC #7267).
+- DAX Audio gains a **TX stream** toggle that selects AetherSDR's own DAX transmit stream, confirmed by the radio (#6618).
+- Speaker audio packets that arrive out of order are put back in order before loss concealment, waiting at most 30 ms (#6992), and a playback overflow no longer splices the noise-reduction and EQ history, which caused an audible pop (#6993).
+- **Radio Setup → Network → IP Configuration** is dimmed with its reason over SmartLink, a routed manual-IP connection and Tailscale; change the radio's address from its local network (#7310).
+- Remote Access installs shim 0.5.3, which cuts the shim's CPU per packet on a FLEX-6000 (#6991, #7304). Updating, resetting, disconnecting or removing the shim warns first that it takes the radio off the tailnet (#7026).
+
+### AetherWSPR
+
+- The receiver records on a FLEX-6000, and **Update** in its Configure window upgrades an older receiver and keeps its settings (#7125). It cleans up its slice and keeps it in DIGU, off TX (#7145), records after a band hop (#7166), never decodes another slice's audio under its own band label and takes its DAX channel back (#7184), and keeps its slice muted, so its tones no longer play through the connected client or the radio's speaker (#7186).
+- AetherSDR leaves the receiver's slice alone instead of adopting it as slice A, and its own DAX picks, TCI's DAX auto-assign and feed polls skip the receiver's channel and slice (#7166, #7179).
+- The beacon encodes callsigns whose second and third characters are both digits, such as V31DL and A61AB (#7140).
+
+### Hermes-Lite 2
+
+- **Supported in the desktop application (#7262, #7317):** board id 6 over Ethernet / openHPSDR Protocol 1, gateware 74. The experimental badge and notice are gone for that configuration; aetherd, other gateware and other boards keep their current status. The tier is decided from a typed board identity, not from display text.
+- **Transmit output and receive input (#7097, #7098, #7170).** Choose ANT (onboard PA) or RF1 (PA off) for transmit; RF1's drive starts at 0% and is kept apart from ANT's band memories. The receive menu offers the one ANT input. On RF1 the TX gauges say "not measured" instead of 0 W and 1.0.
+- **Transmit timing and keying (#7182, #7187, #7189, #7214, #7219).** The TX DSP block is halved to 256 samples with the 42.67 ms prime kept, which changes transmit timing on every HL2. A backlog after a mid-over starvation is trimmed once, a key shortly after an over is no longer refused as "cleanup still in progress", and a fast re-key runs the unkey's skipped cleanup.
+- Restarts keep more of their state: DIGU and the other modes restart with their own TX passband (#7096), a receiver opened at connect keeps its saved passband (#7101), and transmit on receiver B keeps its sideband across a reconnect (#7165). Persistence is covered by socket-free restart tests (#7099, #7236).
+- Keyed SWR is taken from one window's forward and reverse maxima and held through speech pauses, so a matched load no longer swings into the red (#7022). FM receive audio is bounded by WDSP's FM limiter (#7224). The EQ applet follows the strip's EQ switch (#7123).
+- SQUARE SDR 2 and SQUARE 3 are named from the gateware minor version (#7116). A receive-only backend builds no transmit chain (#7162), and `dspChains()` answers from a cache instead of waiting on the I/O thread (#7172).
+- The guide's Known issues list the measured start-of-over silence and the open issues, with what has not been tested (#7100, #7160, #7174, #7217).
+
+### Icom, ANAN-G2 and other radios
+
+- **IC-7610, IC-7760 and IC-7851, experimental (#6912).** One shared MAIN/SUB control, scope and audio path, with the scope at each model's native width. The hardware evidence is from an IC-7851, receiving and selecting the TX receiver with PTT off; Transmit is enabled on all three, IC-7760 transmit from the CI-V guide, but RF transmit has not been qualified on hardware on any of them, and the IC-7610 and IC-7760 still need hardware confirmation.
+- **Band Zoom and Segment Zoom on scope-capable Icom radios (#6586)**, each scope mode doing the zoom it can carry out, and dimmed with the reason where the radio's preset owns the edges.
+- AetherSDR never fights another client for an ANAN or an HL2: a reconnect waits while the radio is busy, and a session that loses its stream stops commanding the radio (#7270).
+- The ANAN keeps each receiver's state in its own record, ahead of a second receiver (RFC #4970) (#7020).
+- TGXL: 3-way antenna selection (#7251), power and SWR meter ranging with **Auto (200 / 2,000 W)** or **Fixed 600 W** and a peak display (#7249), and the active antenna button turns red while transmitting (#7065).
+
+### Decoders, audio and accessibility
+
+- RTTY: the decoder's Mark and Shift are the slice's, so the panadapter lines follow them, and Auto is removed (#7082, #7095). The DSP tab's Mark and Shift arrows stop at 0 and at 4000 and 2000 Hz, and a memory may carry the same ranges (#7195, #7261, #7264). The decoder pane's screenshot is re-shot (#7194).
+- CW: **Sens** hides low-confidence DeepFist and DeepCW text, each decoder on its own setting (#7240), and Live CW contacts lists callsigns decoded by DeepFist and DeepCW (#7226). A partly typed CW speed or pitch survives a capability refresh (#7202).
+- Copy Assist offers WFM, a voice mode (#7228).
+- On a radio this computer feeds, AetherTX says when there is no audio input device, and a voice key with none tells the operator once (#7147, #7168).
+- TCI: `tx_sensors` reports the S-meter's trusted SWR (#6901), and VFO B at VFO A without split opens no slice (#7071).
+
+### Windows and display
+
+- Runtime Monitor, What's New, Radio Health, Profile Manager, Import/Export Profiles, MIDI Controller Mapping and Settings Browser are canon windows, and their delete and replace questions default to Cancel (#7038, #7048, #7028, #7031, #7034, #7044, #7056).
+- Status messages appear in a compact notice above the status bar instead of moving controls or growing the window (#7208).
+- Display-paced window updates on every platform cut backing-store copying, and macOS GPU builds composite through shared Metal (#7231).
+- The main window stays visible after a monitor change (#7243). On Windows 11, window contents clear the resize band Qt reports as zero (#7081).
+- Canon field and table selections are readable in Default Light (#7201), WNB uses the enabled-toggle theme (#6397) (#7203), the TX waterfall mask follows a filter drag on another slice (#7280), and Radio Setup's controls no longer flash as separate windows (#7207).
+- The Memory drawer fits short panadapters and gains a live search (#7041, #6676).
+
+### Updates and releases (RFC #6964)
+
+- **The updater fetches from updates.aethersdr.com (#7351).** It accepts payloads from `updates.aethersdr.com/releases/<tag>/` as well as GitHub and reads `latest/manifest-v2.json`, and each release publishes that manifest beside a legacy manifest for v26.11.1 and v26.11.2, which keeps GitHub patches through the bridge release and becomes full-only when payloads move to R2 (#7349). From v26.11.4 the per-file signatures, symbol archives and `.msixupload` move from the release page to updates.aethersdr.com (#7356), and the docs and release checks say so (#7358).
+- The PDF manual is listed in `SHA256SUMS.txt` and no longer carries its own `.asc` (#7350).
+- An update download whose connection fails before any data arrives is retried once (#7242).
+- Release tags can commit the Microsoft Store submission directly (#7115).
+
+### Typed backend controls (aetherd M4)
+
+- **Every Flex wire line enters through one fenced status ingress (#7183)**, accepted only from the current route and session. Flex slice (#6878), panadapter and waterfall (#6884), radio and client (#6907), setup (#6916) status, and spectrum, waterfall and telemetry (#6874) cross the seam as typed observations.
+- Session initialization and client management (#6838), NetCW and local PTT (#6855), audio, DAX and IQ (#6634), waveform and file transfer (#6821), and TUNE, DVK and NAVTEX (#6870) move behind typed backend controls.
+
+### aetherd
+
+- **Receive-only remote clients (#7287, #7305).** A wss/tailnet listener with scoped credentials and pairing, plus `remoteClients.list` and `remoteClients.revoke` on the local socket (RFC #3849 slice 1). The remote-engine backend is designed (#7316).
+- On an ANAN G2, headless tuning over the measured span of 10 kHz to 61.43 MHz, mode, filter, AGC threshold, noise blanker, noise reduction, RIT and the step attenuator as RF gain, and the radio's own speaker (#7244, #7255, #7256). On an HL2, `frontEndOverload` and `radioSession.setCwPitch` (#7176, #7173).
+- A stop signal releases the radio before aetherd exits (#7258, #7279), and a socket path that is too long is named with its length and the limit (#7111).
+- The ARM64 AppImage ships aetherd, started as `AetherSDR --aetherd` (#7259).
+
+### AetherModem HF Data (RFC #7159)
+
+- An **HF Data** tab lists every Data2G burst heard, receive only (#7178), checked against a recorded two-station session (#7275); the vendored core moves to upstream v0.5.0 for its license exception (#7283). The connected-mode session adapter and the admission gate in front of a transmitter are built and tested with no radio attached (#7288, #7297).
+
+### Automation and bridge
+
+- `radiocert` reports the applied power ceiling and a backend-gated meter as inconclusive with its gate, and judges receive sidebands relatively (#7248, #7064). `tracedebug` bins are tested across Receive Sync, pan and zoom (#7113), and the MCP tool description of saved-profile autoconnect is corrected (#7161). Transmit gates close for `NO_TX` on the HL2, for a serial key line already active at open, and for receive-only modes (#7175).
+
+### Project and packaging
+
+- The AppImage bundles libsecret, so the keychain works on newer hosts (#7284), and qtkeychain source fetches are retried (#7233). Waveform packages built on Windows keep LF (#7141).
+- CI: pull requests build no test targets (#7142); `check-windows` builds aetherd (#7268); a newer push to `main` supersedes in-progress CodeQL and canary runs (#7282); codeql-action bumps are grouped (#7132). Test repairs (#7273, #7294).
+- Governance describes the three CODEOWNERS tiers as the roles (#7306). A clean-room FLEX-1500 receive backend is proposed (#7107). Agent skills: review runs isolate HOME and XDG (#7119), landing passes don't wait for `main`'s CI (#7158), and a mergewatch report compares CI build and test times (#7169).
+- `github/codeql-action` (#7088, #7089, #7148, #7290), `softprops/action-gh-release` 3.0.4 (#7150), `docker/login-action` 4.8.0 (#7149), `peter-evans/create-pull-request` 8.1.3 (#7151, #7291) and `hendrikmuhs/ccache-action` 1.2.25 (#7292).
+
+### Contributors
+
+Thanks to **@ten9876** (50 commits — maintainer; the keyboard and MIDI action registry, AetherTX's Tube-first chain and look-ahead limiter, the RFC #6964 update and release changes, aetherd remote clients and ANAN G2 headless control, the fenced Flex status ingress, AetherWSPR fixes, AetherGPS's gpsd relay, the NTP redesign, HF Data, the LP-100A over USB passthrough and the multi-controller CTR2 relay), **@on8st** (31 commits — the Hermes-Lite 2 to Supported, RF1 and ANT, transmit timing and keying fixes, restart persistence, SQUARE board names, aetherd HL2 resources, `radiocert` fixes and the HL2 guide), **@jensenpat** (13 commits — the connection workspace and radio drawer, IC-7610/IC-7760/IC-7851 dual receive, Icom Band and Segment Zoom, display-paced redraws, the status notice, Store publishing and GUI fixes), **@rfoust** (13 commits — Flex status, spectrum and controls behind typed contracts, the DAX TX stream toggle, packet reordering and the playback-overflow pop), **@skerker** (8 commits — RTTY Mark and Shift as the slice's, CW Sens and Live CW contacts for DeepFist and DeepCW), **@w5jwp** (7 commits — seven windows on the canon), **@nigelfenton** (5 commits — AetherWSPR on the FLEX-6000, the Windows 11 resize band, the TX waterfall mask, WFM for Copy Assist and `radiocert`'s gated meter), **@oz457** (4 commits — HL2 keyed SWR, the EQ applet and two TCI fixes), **@Jacob-Met** (3 commits — update and qtkeychain retries and the main window after a monitor change), **@Ozy311** (3 commits — the Memory drawer's size and search and the shim's CPU on a FLEX-6000), **@K5PTB** (2 commits — the DVK from Tools and the IP Configuration lockout), **@m1dst** (2 commits — TGXL 3-way antennas and meter ranging), **@nonoo** (1 commit — the Band applet), **@tropo1234** (1 commit — per-receiver ANAN state) and **@WA8PAM** (1 commit — the TGXL's red antenna button on TX), with **@aethersdr-agent** (1 commit — AetherClaude orchestrator; left and right modifiers for keyboard paddles). Dependabot contributed nine dependency updates. Counts cover primary commit authors; co-author credit remains in the commit history.
+
+Welcome to first-time contributor **@Jacob-Met**!
+
+73, Jeremy KK7GWY & Claude (AI dev partner)
+
 ## [v26.11.2] — 2026-11-08
 
 ### AetherWSPR, a WSPR receiver that runs on the radio · NTP time sources on SmartSDR 4.3 · OTRSP and TCI Line Out for contest and recording software · Hermes-Lite 2 controls that refuse instead of pretending · CW, band-stack and radio administration behind typed backend controls

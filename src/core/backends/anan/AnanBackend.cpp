@@ -402,7 +402,7 @@ AnanBackend::AnanBackend(QObject* parent)
     // brick3-angelia: every DDC retune, the moment it goes out and in order
     // with the IQ (both on the I/O thread): the panadapter analyzer marks it
     // in its input and rotates older samples onto the new frequency (WDSP
-    // patch 25), so dragging the pan does not double or smear the spectrum.
+    // patch B2), so dragging the pan does not double or smear the spectrum.
     connect(m_client, &P2Client::ddcFrequencySent, m_dsp, [dsp = m_dsp](int ddcIndex, double hz) {
         if (ddcIndex == kRx1Route.ddc) {
             dsp->onDdcRetuned(hz);
@@ -1786,7 +1786,7 @@ void AnanBackend::panRecentre()
     // The drag rested (or ended) with the view past the captured band: the DDC
     // re-centres on the view, once (the aether-ui Thetis's panRetune). Marked
     // as a pan, so the newly received part shows at once from a quick
-    // spectrum (WDSP patch 26) instead of waiting a whole FFT window.
+    // spectrum (WDSP patch B3) instead of waiting a whole FFT window.
     if (!m_panRetunePending)
         return;
     m_panRetunePending = false;
@@ -2510,7 +2510,7 @@ void AnanBackend::invokeExtension(const QString& ns, const QString& verb,
                 m_panFftSize = size;
                 m_pendingDspConfig.panFftSize = size;
                 AnanSettings::setPanFftSize(size);
-                // Live: the analyzer's plans are estimated (WDSP patch 24), so
+                // Live: the analyzer's plans are estimated (WDSP patch B1), so
                 // a new size costs milliseconds on the DSP's own thread -- no
                 // rebuild, no audio mute. A rebuild in flight takes the size
                 // from m_pendingDspConfig, or from the DSP at its install.

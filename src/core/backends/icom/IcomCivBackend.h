@@ -10,8 +10,12 @@
 #include <QVariantList>
 #include <QElapsedTimer>
 
+#include <array>
 #include <deque>
 #include <memory>
+#include <map>
+#include <set>
+#include <utility>
 #include <optional>
 #include <span>
 #include <string>
@@ -69,6 +73,10 @@ public:
     [[nodiscard]] bool isConnected() const override;
 
     // ---- intents DOWN ----
+    void setActiveSlice(int sliceId) override;
+    bool createPanadapter() override;
+    bool removePanadapter(const QString& panId) override;
+    bool removeSlice(int sliceId) override;
     void setSliceFrequency(int sliceId, double hz) override;
     void requestSliceTune(int sliceId, const SliceTuneRequest& request) override;
     void setSliceMode(int sliceId, const QString& mode) override;
@@ -125,7 +133,7 @@ public:
     void setTransmitFrequencyCheck(bool on) override;
     void setVox(bool on, int level, int delayMs) override;
     void setAtu(bool start, const AetherSDR::TxCoordinator::Operation& operation, const AetherSDR::TxCoordinator::Completion& completion = {}) override;
-    // One slice, always the transmit slice: the slice id is ignored.
+    // Legacy single-receiver tune offsets; high-end MAIN/SUB routing is deferred.
     void setSliceRitEnabled(int sliceId, bool on) override;
     void setSliceXitEnabled(int sliceId, bool on) override;
     void setSliceRitOffset(int sliceId, int hz) override;
@@ -338,13 +346,117 @@ private:
     bool adoptCivIdentity(std::uint8_t address, std::uint8_t modelId);
     void publishModelControls();
     void publishPreampControls();
+    void publishAttenuatorControls();
     void requestCivIdentity(std::uint64_t sessionGeneration);
     [[nodiscard]] int sliceId() const noexcept { return 0; }
     [[nodiscard]] QString panId() const { return QStringLiteral("0"); }
 
+    bool hasDualReceivers() const;
+    bool hasSelectedBandDualwatch() const;
+    void pollSelectedBandRadio();
+    bool selectedBandCommandAllowed(const CivFrame& frame, bool writing) const;
+    bool validSelectedBandReply(const CivFrame& frame) const;
+    std::optional<std::uint8_t> m_selectedBand;
+    std::optional<std::uint8_t> m_confirmedScopeSource;
+    bool m_ic7110RegionMismatchWarned = false;
+    std::optional<bool> m_scopeEnabled;
+    std::optional<bool> m_scopeOutputEnabled;
+    bool m_mainModeConfirmed = false;
+    // While a compound 26 00 write is awaiting readback, retain only fields
+    // edited again by the operator. Untouched fields come from the next reply.
+    struct MainVfoEdit {
+        qint64 deadlineMs;
+        std::optional<CivMode> mode;
+        bool data = false;
+        int filter = 0;
+    };
+    std::optional<MainVfoEdit> m_pendingMainVfoEdit;
+    void requestMainVfoEdit(std::optional<CivMode> mode, bool data, int filter);
+    // SUB-addressed setters not yet supported on MAIN/SUB radios: warn and refuse.
+    bool refuseDeferredSubControl(int receiver);
+    void initializeDualReceivers();
+    void pollDualReceivers();
+    void warnScopeRejection(const ScopeDecoder& decoder);
+    bool handleDualReceiverFrame(const CivFrame& frame);
+    void publishDualReceiver(int receiver);
+    void syncDualTransmit();
+    void writeDualMode(int receiver, CivMode mode, std::uint8_t data, int filter);
+    std::vector<std::uint8_t> receiverCommand(const std::vector<std::uint8_t>& frame) const;
+    std::optional<ModulationProfile> currentModulationProfile() const;
+    void onDualAudio(const std::vector<float>& interleaved);
+    void publishDualPan(int receiver);
+    void settleDualPanLifecycle();
+    void requestDualScopeWindow(int receiver, double centerHz, double widthHz);
+    void flushDualScopeWindow(int receiver);
+    bool restoreDualScopePresetsConfirmed();
+    bool handleDualScopePreset(const CivFrame& frame);
+    struct ReceiverState {
+        std::uint64_t frequencyHz = 0;
+        std::optional<std::uint64_t> commandedFrequencyHz;
+        CivMode mode = CivMode::Usb;
+        std::uint8_t data = 0;
+        int filter = 1;
+        bool modeKnown = false;
+        int monitorGain = 100;
+        int monitorPan = 50;
+        bool monitorMute = false;
+        ScopeDecoder scope{ScopeGeometry{}};
+        ScopeCalibration calibration;
+        std::int64_t centerHz = 0;
+        std::int64_t spanHz = 0;
+        ScopeMode scopeMode = ScopeMode::Centre;
+        std::uint64_t scopeFrames = 0;
+        qint64 lastScopeAtMs = 0;
+        std::uint64_t audioFrames = 0;
+        double audioRms = 0.0;
+        bool visible = false;
+        bool viewInitialized = false;
+        int edgeSlot = 0;
+        int borrowedSlot = 0;
+        int originalSlot = 0;
+        std::optional<ScopeEdgeWindow> windowTarget;
+        int windowRange = 0;
+        std::optional<double> pendingCenterHz;
+        qint64 lastWindowWriteMs = -200;
+        bool windowFlushScheduled = false;
+        std::uint64_t windowEpoch = 0;
+        qint64 windowHoldUntilMs = 0;
+        std::unique_ptr<Resampler> audio;
+    };
+    std::array<ReceiverState, 2> m_receivers;
+    bool m_dualInitialized = false;
+    std::optional<bool> m_dualSplit;
+    std::optional<int> m_dualRequestedTxReceiver;
+    std::optional<std::uint64_t> m_dualTxFrequencyHz;
+    std::array<int, 4> m_dualModInputs{{-1, -1, -1, -1}};
+    std::optional<bool> m_dualWatch;
+    int m_dualTxReceiver = 0;
+    int m_dualFocus = 0;
+    bool m_dualPanOpening = false;
+    bool m_dualPanWatchRequested = false;
+    bool m_dualPanClosing = false;
+    bool m_dualWatchOwned = false;
+    bool m_dualPanHasOpened = false;
+    int m_dualMainMonitorPan = 0;
+    std::uint64_t m_dualPaneEpoch = 0;
+    using ScopePresetKey = std::pair<int, int>;
+    std::map<ScopePresetKey, ScopeEdgeWindow> m_dualSavedPresets;
+    std::map<ScopePresetKey, ScopeEdgeWindow> m_dualWrittenPresets;
+    std::set<ScopePresetKey> m_dualPresetReads;
+    std::map<ScopePresetKey, ScopeEdgeWindow> m_dualObservedPresets;
+    std::map<ScopePresetKey, ScopeEdgeWindow> m_dualRestoreExpected;
+    std::array<int, 2> m_dualRestoreSlots{};
+    bool m_dualRestoring = false;
+    int m_lanOutput = -1;
+    static constexpr qint64 kLanOutputReadTimeoutMs = 5000;
+    std::optional<qint64> m_lanOutputReadStartedAt;
+    bool m_lanOutputUnknownWarned = false;
+    std::optional<qint64> m_lastScopeRejectionWarningAt;
+
     std::unique_ptr<IcomSession> m_session;
     std::uint64_t m_sessionGeneration = 0;
     const IcomModel* m_model = nullptr;
+    std::string m_ic7110Market;
 
     // ---- Confirmation provenance (the `stateFreshness` diagnostic) ----------
     //
@@ -665,6 +777,12 @@ private:
     void initialiseScopeMode(ScopeMode reported);
     void queueScopeStartupReads();
     void publishReportedScopeMode();
+    // Where a band/segment zoom can go in the current mode; mirrors exactly
+    // what setPanCenter()/setPanBandwidth() honor there.
+    [[nodiscard]] PanZoomPlacement zoomPlacement() const;
+    void publishZoomPlacement(bool force = false);
+    std::optional<PanZoomPlacement> m_zoomPlacementPublished;
+    std::optional<bool> m_viewHoldPublished;
     // The mode the radio last reported (sweep or 27 14 read).
     std::optional<ScopeMode> m_scopeReportedMode;
     int m_scopePublishedModeIndex = -2;   // -2 = nothing published yet

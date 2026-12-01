@@ -593,19 +593,26 @@ int main(int argc, char** argv)
                 captured.insert(captured.end(), iq.begin(), iq.end());
             });
             const int channelId = tx.wdspChannelId();
-            std::vector<float> audio(512);
+            // One DSP block per call, a little slower than real time: this
+            // loop runs no event loop, so the stage's 1 ms retry never fires.
+            const int block = cfg.dspBlockSize;
+            const int toneCalls = 16384 / block;     // 0.68 s at 24 kHz
+            const int silenceCalls = 8192 / block;   // 0.34 s
+            std::vector<float> audio(static_cast<std::size_t>(block));
+            const auto period = std::chrono::microseconds(
+                1000000LL * block / cfg.inputSampleRateHz + 667);
             auto clockBlock = [&] {
                 tx.processAudioBlock(audio, TxAudioSource::Microphone, authority.context);
                 if (AETHER_HL2_TX_TXA) {
-                    std::this_thread::sleep_for(std::chrono::milliseconds(22));
+                    std::this_thread::sleep_for(period);
                 }
             };
             for (const int gapMs : {0, 500, 0}) {
                 captured.clear();
-                for (int block = 0; block < 32; ++block) {
-                    for (int n = 0; n < 512; ++n) {
+                for (int call = 0; call < toneCalls; ++call) {
+                    for (int n = 0; n < block; ++n) {
                         audio[static_cast<std::size_t>(n)] = static_cast<float>(
-                            0.5 * std::sin(2.0 * M_PI * kTone * (block * 512 + n)
+                            0.5 * std::sin(2.0 * M_PI * kTone * (call * block + n)
                                            / cfg.inputSampleRateHz));
                     }
                     clockBlock();
@@ -622,7 +629,7 @@ int main(int argc, char** argv)
                 std::this_thread::sleep_for(std::chrono::milliseconds(gapMs));
                 captured.clear();
                 std::fill(audio.begin(), audio.end(), 0.0f);
-                for (int block = 0; block < 16; ++block) {
+                for (int call = 0; call < silenceCalls; ++call) {
                     clockBlock();
                 }
                 double stalePeak = 0.0;
@@ -631,7 +638,8 @@ int main(int argc, char** argv)
                 }
                 std::fprintf(stderr, "reset [%s] gap=%d ms: head-inclusive peak %.9g, faults %llu\n",
                              tx.modulatorName(), gapMs, stalePeak, tx.modulatorFaultBlocks());
-                check(captured.size() == 16 * 1024,
+                check(captured.size() == static_cast<std::size_t>(silenceCalls) * block
+                                            * (cfg.outputSampleRateHz / cfg.inputSampleRateHz),
                       "post-reset silence preserves the complete output stream");
                 check(stalePeak < 1e-6, "reset drops the previous over from the FIRST output sample");
                 check(tx.modulatorFaultBlocks() == 0, "reset regression has no underruns");
@@ -2781,6 +2789,106 @@ int main(int argc, char** argv)
                      tx.modulatorStallDrops(), deltas.size(), static_cast<long>(lossy));
         check(tx.modulatorStallDrops() > 0, "stalled filter-tap case: the probe stalls the worker");
         check(lossy == 0, "filter taps: a window with dropped blocks is not published as a filter loss");
+    }
+    // The default ALC target holds a full-scale tone at 0.95, and TXA's own ALC
+    // (threshold 0.99742) never reduces behind it, in USB and in AM.
+    // The second stimulus is why the target stops at 0.95: TXA's bandpass runs
+    // after the host ALC, and removing content lifts the peak. 1 kHz minus 3 %
+    // of its 5th harmonic peaks at 0.97 before; the bandpass drops the 5 kHz and
+    // the peak rises x1.031, so 0.95 lands at ~0.98 and 0.98 would cross 0.99742.
+    {
+        struct TargetRun { double alcPeakDbfs = -400.0; double iqPeak = 0.0;
+                           double wdspAlcMaxDb = 0.0; double wdspAlcMinDb = 0.0;
+                           unsigned long long faults = 0; };
+        constexpr double kOutOfBand = 0.03;   // 5 kHz share, above the 2700 Hz edge
+        auto targetOnce = [](WdspChannel::Mode mode, bool outOfBand) -> TargetRun {
+            TargetRun out;
+            Hl2TxDsp tx;
+            TxTestAuthority authority;
+            Hl2TxDsp::Config cfg;   // the shipped defaults, ALC on
+            cfg.mode = mode;
+            std::string err;
+            if (!tx.configure(cfg, &err) || tx.pureSignalChannel() == nullptr) {
+                std::fprintf(stderr, "FAIL: ALC target configure: %s\n", err.c_str());
+                ++g_failures;
+                return out;
+            }
+            std::vector<std::complex<float>> captured;
+            QObject::connect(&tx, &Hl2TxDsp::iqReady, &tx,
+                             [&captured](const std::vector<std::complex<float>>& iq) {
+                captured.insert(captured.end(), iq.begin(), iq.end());
+            });
+            float lastAlcPeakDbfs = -400.0f;   // the post-ALC audio peak, per block
+            QObject::connect(&tx, &Hl2TxDsp::alcPeak, &tx,
+                             [&lastAlcPeakDbfs](float dbfs) { lastAlcPeakDbfs = dbfs; });
+            const int fs = cfg.inputSampleRateHz;
+            const int total = fs * 2;
+            constexpr std::size_t kChunk = 240;
+            std::vector<float> chunk(kChunk);
+            bool firstRead = true;
+            for (int off = 0; off < total; off += static_cast<int>(kChunk)) {
+                for (std::size_t n = 0; n < kChunk; ++n) {
+                    const double ph = 2.0 * M_PI * 1000.0 * (off + static_cast<int>(n)) / fs;
+                    chunk[n] = static_cast<float>(
+                        outOfBand ? (std::cos(ph) - kOutOfBand * std::cos(5.0 * ph))
+                                        / (1.0 - kOutOfBand)
+                                  : std::sin(ph));
+                }
+                feed(tx, chunk, TxAudioSource::Microphone, authority.context);
+                if (off >= fs / 2) {   // after the first blocks have run
+                    const double db = tx.pureSignalChannel()->txAlcReductionDbForTest();
+                    out.wdspAlcMaxDb = firstRead ? db : std::max(out.wdspAlcMaxDb, db);
+                    out.wdspAlcMinDb = firstRead ? db : std::min(out.wdspAlcMinDb, db);
+                    firstRead = false;
+                    out.alcPeakDbfs = std::max(out.alcPeakDbfs,
+                                               static_cast<double>(lastAlcPeakDbfs));
+                }
+            }
+            for (std::size_t i = captured.size() / 2; i < captured.size(); ++i)
+                out.iqPeak = std::max(out.iqPeak, static_cast<double>(std::abs(captured[i])));
+            out.faults = tx.modulatorFaultBlocks();
+            return out;
+        };
+        for (const auto mode : {WdspChannel::Mode::Usb, WdspChannel::Mode::Am}) {
+            const bool am = mode == WdspChannel::Mode::Am;
+            const TargetRun r = retryIfStarved<TargetRun>(
+                "the ALC target case", [&] { return targetOnce(mode, false); });
+            std::fprintf(stderr,
+                         "ALC target (%s): post-ALC peak %.4f, settled |IQ| peak %.4f, "
+                         "TXA ALC %.4f..%.4f dB\n",
+                         am ? "AM" : "USB", std::pow(10.0, r.alcPeakDbfs / 20.0),
+                         r.iqPeak, r.wdspAlcMinDb, r.wdspAlcMaxDb);
+            check(std::fabs(Hl2TxDsp::Config{}.alcTargetPeak - 0.95) < 1e-12
+                      && std::fabs(r.alcPeakDbfs - 20.0 * std::log10(0.95)) < 0.05,
+                  "the default ALC target is 0.95 and the ALC holds the tone there");
+            // USB: the tone's envelope is the ALC's output. AM: carrier + 0.5 x env.
+            const double expected = am ? 0.5 + 0.5 * 0.95 : 0.95;
+            check(std::fabs(r.iqPeak - expected) < 0.01 && r.iqPeak < 0.99742,
+                  am ? "AM: a full-scale tone is held by the default target (|IQ| 0.975)"
+                     : "USB: a full-scale tone is held at 0.95, under TXA's ALC threshold");
+            check(r.wdspAlcMinDb >= -0.005 && r.wdspAlcMaxDb < 0.005,
+                  am ? "AM: TXA's own ALC stays at 0 dB behind the 0.95 target"
+                     : "USB: TXA's own ALC stays at 0 dB behind the 0.95 target");
+        }
+        for (const auto mode : {WdspChannel::Mode::Usb, WdspChannel::Mode::Am}) {
+            const bool am = mode == WdspChannel::Mode::Am;
+            const TargetRun r = retryIfStarved<TargetRun>(
+                "the ALC overshoot case", [&] { return targetOnce(mode, true); });
+            std::fprintf(stderr,
+                         "ALC overshoot (%s): post-ALC peak %.4f, settled |IQ| peak %.4f, "
+                         "TXA ALC %.4f..%.4f dB\n",
+                         am ? "AM" : "USB", std::pow(10.0, r.alcPeakDbfs / 20.0),
+                         r.iqPeak, r.wdspAlcMinDb, r.wdspAlcMaxDb);
+            // The bandpass lifts the held 0.95 by 1/0.97; AM halves it on the carrier.
+            const double lifted = 0.95 / (1.0 - kOutOfBand);
+            const double expected = am ? 0.5 + 0.5 * lifted : lifted;
+            check(std::fabs(r.iqPeak - expected) < 0.01,
+                  am ? "AM: the bandpass lifts the held peak by 1/0.97, unreduced"
+                     : "USB: the bandpass lifts the held peak to ~0.98, unreduced");
+            check(r.wdspAlcMinDb >= -0.005 && r.wdspAlcMaxDb < 0.005,
+                  am ? "AM: TXA's ALC stays at 0 dB when the bandpass lifts the peak"
+                     : "USB: TXA's ALC stays at 0 dB when the bandpass lifts the peak");
+        }
     }
 #endif  // AETHER_HL2_TX_TXA
 

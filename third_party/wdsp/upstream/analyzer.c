@@ -174,7 +174,7 @@ void new_window(int disp, int type, int size, double PiAlpha)
 	a->inherent_power_gain = igsum / (double)size;
 	a->inv_enb = 1.0 / (a->inherent_power_gain * a->inv_coherent_gain * a->inv_coherent_gain);
 	// print_window_gain ("windows.txt", type, a->inv_coherent_gain, a->inherent_power_gain);
-	{	// AetherSDR patch 26: the quick fill's noise matching
+	{	// AetherSDR patch B3: the quick fill's noise matching
 		double e = 0.0;
 		for (i = 0; i < size; i++)
 			e += a->window[i] * a->window[i];
@@ -574,7 +574,7 @@ void stitch(int disp)
 		ptr += a->ss_bins[n];
 		m += a->ss_bins[n];
 	}
-	// AetherSDR patch 26: the bins the frame's samples do not cover take the
+	// AetherSDR patch B3: the bins the frame's samples do not cover take the
 	// quick spectrum of the newest samples
 	if (a->num_stitch == 1 && a->num_fft == 1 && a->rt_fi_qf_len[a->begin_ss][0] > 0
 		&& a->qf_len > 0 && a->qf_disp)
@@ -615,7 +615,7 @@ void stitch(int disp)
 		avenger (a->av_mode[i], a->num_pixels, &a->avail_frames[i], a->num_average[i], &a->av_in_idx[i], &a->av_out_idx[i],
 			a->av_backmult[i], a->scale, a->t_pixels[i], a->av_sum[i], a->av_buff[i], a->cd, a->normalize[i], a->norm_oneHz,
 			a->pixels[i][a->w_pix_buff[i]]);
-		// AetherSDR patch 25: the frame's tag travels with its pixel buffer
+		// AetherSDR patch B2: the frame's tag travels with its pixel buffer
 		if (a->num_stitch == 1 && a->num_fft == 1)
 		{
 			a->rt_pix_lo[i][a->w_pix_buff[i]] = a->rt_fi_lo[a->begin_ss][0];
@@ -880,7 +880,7 @@ double GetDetectMaxBin(int disp)
 *																										*
 ********************************************************************************************************/
 
-// AetherSDR patch 26: the quick fill's plans and windows for this FFT size
+// AetherSDR patch B3: the quick fill's plans and windows for this FFT size
 // (in SetAnalyzer, under the host's planner lock).
 static void rt_quick_setup(DP a, int sz)
 {
@@ -924,7 +924,7 @@ static void rt_quick_setup(DP a, int sz)
 	}
 }
 
-// AetherSDR patch 26: a short spectrum of the newest samples (all at the
+// AetherSDR patch B3: a short spectrum of the newest samples (all at the
 // newest LO) into qf_disp, when the window's cut reaches past the part its
 // samples cover (vlo..vhi, Hz around the newest LO). Ported from the fork's
 // sm_quick_fill: 10 ms after the marked change skipped (the latency guess);
@@ -1004,7 +1004,7 @@ static void rt_quick_fill(DP a, int ss, int LO, int idx0, long long fresh, int m
 	a->qf_bws = fs / (double)Ls;
 }
 
-// AetherSDR patch 25: copy the window into Cfft_in[ss][LO], rotating the
+// AetherSDR patch B2: copy the window into Cfft_in[ss][LO], rotating the
 // samples taken before the last LO change onto the newest LO (ported from the
 // Jull1ano Thetis fork's sm_fill_window). Records the frame's tag in
 // rt_fi_*[ss][LO].
@@ -1014,7 +1014,7 @@ static void rt_fill_window(DP a, int ss, int LO)
 	long long ws = a->rt_win_start[ss][LO];
 	int size = a->size;
 	int i, m, nev = 0, start, end, idx = a->IQO_idx[ss][LO];
-	int idx0 = idx, qf_mode = 0;	// AetherSDR patch 26
+	int idx0 = idx, qf_mode = 0;	// AetherSDR patch B3
 	long long eidx[dMAX_RETUNE_EV];
 	double elo[dMAX_RETUNE_EV];
 	double Fs[dMAX_RETUNE_EV + 1], Gs[dMAX_RETUNE_EV + 1];
@@ -1079,7 +1079,7 @@ static void rt_fill_window(DP a, int ss, int LO)
 			a->rt_fi_vlo[ss][LO] = 1.0e12;		// too little left: the reader drops this frame
 			a->rt_fi_vhi[ss][LO] = -1.0e12;		// (unless the quick fill stands in for all of it)
 		}
-		// AetherSDR patch 26: the part the older samples cannot cover, from the
+		// AetherSDR patch B3: the part the older samples cannot cover, from the
 		// newest samples
 		rt_quick_fill(a, ss, LO, idx0, (long long)size - eidx[nev - 1], qf_mode,
 					  a->rt_fi_vlo[ss][LO], a->rt_fi_vhi[ss][LO]);
@@ -1160,7 +1160,7 @@ DWORD WINAPI Cspectra (void *pargs)
 
 	if ((ss >= a->begin_ss) && (ss <= a->end_ss))
 	{
-		// AetherSDR patch 25: rotate across LO changes when that is on
+		// AetherSDR patch B2: rotate across LO changes when that is on
 		if (a->rt_enable && a->rt_lo_valid && a->num_stitch == 1 && a->num_fft == 1)
 			rt_fill_window(a, ss, LO);
 		else
@@ -1398,7 +1398,7 @@ void __cdecl sendbuf(void *arg)
 					// at the wrong span of the ring.
 					EnterCriticalSection(&(a->BufferControlSection[a->ss][a->LO]));
 					a->IQO_idx[a->ss][a->LO] = a->IQout_index[a->ss][a->LO];
-					// AetherSDR patch 25: absolute index of this window's first sample
+					// AetherSDR patch B2: absolute index of this window's first sample
 					a->rt_win_start[a->ss][a->LO] = a->rt_in_count[a->ss][a->LO] - a->have_samples[a->ss][a->LO];
 					if((a->IQout_index[a->ss][a->LO] += a->incr) >= a->bsize)
 						a->IQout_index[a->ss][a->LO] -= a->bsize;
@@ -1523,10 +1523,10 @@ void SetAnalyzer (	int disp,			// display identifier
 	DP a = pdisp[disp];
 	int i, j;
 
-	// AetherSDR patch 27: only the cut of the span moved (a pan of a zoomed
+	// AetherSDR patch B4: only the cut of the span moved (a pan of a zoomed
 	// view: same FFT, window, overlap and pixel count). Keep the sample ring and
 	// its LO history -- a reset would throw away the samples the retune
-	// rotation and the quick fill work from (patches 25 / 26) and blank the
+	// rotation and the quick fill work from (patches B2 / B3) and blank the
 	// display for a whole window. The frame in flight finishes first; frames
 	// already waiting were cut the old way and are dropped.
 	if (a->rt_enable && n_stch == 1 && a->num_stitch == 1 && n_fft == 1 && a->num_fft == 1 &&
@@ -1586,7 +1586,7 @@ void SetAnalyzer (	int disp,			// display identifier
 			{
 				if (a->plan[i][j])		fftw_destroy_plan (a->plan[i][j]);
 				if (a->Cplan[i][j])		fftw_destroy_plan (a->Cplan[i][j]);
-				// AetherSDR patch 24: the planner's rigor is the display's choice.
+				// AetherSDR patch B1: the planner's rigor is the display's choice.
 				a->plan[i][j] = fftw_plan_dft_r2c_1d(sz, a->fft_in[i][j], a->fft_out[i][j],
 					a->plan_estimate ? FFTW_ESTIMATE : FFTW_PATIENT);
 				a->Cplan[i][j] = fftw_plan_dft_1d(sz, a->Cfft_in[i][j], a->fft_out[i][j], FFTW_FORWARD,
@@ -1596,7 +1596,7 @@ void SetAnalyzer (	int disp,			// display identifier
 		// Setup DetectMaxBin for a 'size' change.
 		calc_dmb(disp, sz);
 		//
-		rt_quick_setup(a, sz);	// AetherSDR patch 26
+		rt_quick_setup(a, sz);	// AetherSDR patch B3
 
 	}
 
@@ -1712,7 +1712,7 @@ void XCreateAnalyzer(	int disp,
 			a->snap[i][j] = 0;
 		}
 	InitializeCriticalSectionAndSpinCount(&a->ResampleSection, 0);
-	InitializeCriticalSectionAndSpinCount(&a->RetuneSection, 0);	// AetherSDR patch 25
+	InitializeCriticalSectionAndSpinCount(&a->RetuneSection, 0);	// AetherSDR patch B2
 	InitializeCriticalSectionAndSpinCount(&a->SetAnalyzerSection, 0);
 	InitializeCriticalSectionAndSpinCount(&a->StitchSection, 0);
 	for (i = 0; i < dMAX_PIXOUTS; i++)
@@ -1846,7 +1846,7 @@ void DestroyAnalyzer(int disp)
 	for (i = 0; i < a->max_stitch; i++)
 		_aligned_free (a->result[i]);
 	_aligned_free (a->window);
-	// AetherSDR patch 26: the quick fill's plans and buffers
+	// AetherSDR patch B3: the quick fill's plans and buffers
 	for (i = 0; i < dQF_LEVELS; i++)
 	{
 		if (a->qf_plan[i]) fftw_destroy_plan(a->qf_plan[i]);
@@ -1867,7 +1867,7 @@ void DestroyAnalyzer(int disp)
 	DeleteCriticalSection(&a->StitchSection);
 	DeleteCriticalSection(&a->SetAnalyzerSection);
 	DeleteCriticalSection(&a->ResampleSection);
-	DeleteCriticalSection(&a->RetuneSection);	// AetherSDR patch 25
+	DeleteCriticalSection(&a->RetuneSection);	// AetherSDR patch B2
 
 	for (i = 0; i < a->max_stitch; i++)
 		for (j = 0; j < a->max_num_fft; j++)
@@ -1904,7 +1904,7 @@ void GetPixels	(	int disp,
 		*flag = 0;
 }
 
-// AetherSDR patch 25: see analyzer.h.
+// AetherSDR patch B2: see analyzer.h.
 PORT
 void GetPixelsRetune(int disp, int pixout, dOUTREAL *pix, int *flag,
 					 double *lo_hz, double *vlo_hz, double *vhi_hz, int *qf_len, int *qf_mode)
@@ -2159,7 +2159,7 @@ void Spectrum0(int run, int disp, int ss, int LO, double* pbuff)
 					 	a->IQout_index[ss][LO] -= a->bsize;
 					a->have_samples[ss][LO] = a->max_writeahead;
 				}
-			a->rt_in_count[ss][LO] += a->buff_size;	// AetherSDR patch 25
+			a->rt_in_count[ss][LO] += a->buff_size;	// AetherSDR patch B2
 			if ((a->have_samples[ss][LO] += a->buff_size) >= a->size)
 				InterlockedBitTestAndSet(&(a->buff_ready[ss][LO]), 0);
 		LeaveCriticalSection(&(a->BufferControlSection[ss][LO]));
@@ -2248,7 +2248,7 @@ void SetDisplayAvBackmult (int disp, int pixout, double mult)
 	}
 }
 
-// AetherSDR patch 24: see AETHERSDR-PATCHES.md. Takes effect at the next
+// AetherSDR patch B1: see AETHERSDR-PATCHES.md. Takes effect at the next
 // SetAnalyzer() that changes the FFT size.
 PORT
 void SetDisplayPlanEstimate (int disp, int estimate)
@@ -2257,7 +2257,7 @@ void SetDisplayPlanEstimate (int disp, int estimate)
 	a->plan_estimate = estimate ? 1 : 0;
 }
 
-// AetherSDR patch 25: see AETHERSDR-PATCHES.md.
+// AetherSDR patch B2: see AETHERSDR-PATCHES.md.
 PORT
 void SetAnalyzerRetune (int disp, int enable, double iq_rate_hz, double latency_ms)
 {
@@ -2274,7 +2274,7 @@ void SetAnalyzerRetune (int disp, int enable, double iq_rate_hz, double latency_
 	LeaveCriticalSection(&a->RetuneSection);
 }
 
-// AetherSDR patch 25: see AETHERSDR-PATCHES.md.
+// AetherSDR patch B2: see AETHERSDR-PATCHES.md.
 PORT
 void SetAnalyzerLo (int disp, double lo_hz, int pending_samples, int mode)
 {
@@ -2304,7 +2304,7 @@ void SetAnalyzerLo (int disp, double lo_hz, int pending_samples, int mode)
 				memmove(a->rt_ev_lo, a->rt_ev_lo + 1, a->rt_ev_count * sizeof(double));
 				memmove(a->rt_ev_mode, a->rt_ev_mode + 1, a->rt_ev_count * sizeof(int));
 			}
-			a->rt_ev_mode[a->rt_ev_count] = (mode >= 1 && mode <= 3) ? mode : 2;	// patch 26
+			a->rt_ev_mode[a->rt_ev_count] = (mode >= 1 && mode <= 3) ? mode : 2;	// patch B3
 			a->rt_ev_idx[a->rt_ev_count] = now + llround(a->rt_lat_ms * 1.0e-3 * a->rt_fs);
 			if (a->rt_ev_count > 0 && a->rt_ev_idx[a->rt_ev_count] < a->rt_ev_idx[a->rt_ev_count - 1])
 				a->rt_ev_idx[a->rt_ev_count] = a->rt_ev_idx[a->rt_ev_count - 1];

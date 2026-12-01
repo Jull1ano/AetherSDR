@@ -370,6 +370,10 @@ void SetRXAFMDeviation(int channel, double deviationHz);
 //          against 10^(thresholdDb/20) of wire full scale. Any mode.
 void SetRXAFMSQRun(int channel, int run);
 void SetRXAFMSQThreshold(int channel, double threshold);
+// Patch 24: 1 while fmsq passes audio (any state but MUTED, so ramps and the
+// tail count as open), 0 while muted or flushed, as of the last processed
+// block. Lock-free; meaningful only while the stage runs.
+int GetRXAFMSQGateOpen(int channel);
 void SetRXAAMSQRun(int channel, int run);
 void SetRXAAMSQThreshold(int channel, double thresholdDb);
 void SetTXAMode(int channel, int mode);
@@ -399,6 +403,13 @@ enum AetherWdspRxMeter
     AETHER_WDSP_RXA_AGC_GAIN = 4
 };
 double GetRXAMeter(int channel, int meterType);
+// TXA meter readouts (TXA.h txaMeterType), written once per DSP block. ALC_GAIN
+// is TXA's ALC gain at the block's end in dB, positive = reduction, 0 = idle.
+enum AetherWdspTxMeter
+{
+    AETHER_WDSP_TXA_ALC_GAIN = 14
+};
+double GetTXAMeter(int channel, int meterType);
 
 // ── Neural Noise Reduction (NNR, nnr.c — new in WDSP 2.10) ────────────────
 //
@@ -532,11 +543,11 @@ void SetDisplayNumAverage(int disp, int pixout, int num);
 void SetDisplayAvBackmult(int disp, int pixout, double mult);
 void SetDisplaySampleRate(int disp, int rate);
 void SetDisplayNormOneHz(int disp, int pixout, int norm);
-// AetherSDR patch 24: nonzero makes SetAnalyzer plan this display's FFTs with
+// AetherSDR patch B1: nonzero makes SetAnalyzer plan this display's FFTs with
 // FFTW_ESTIMATE instead of FFTW_PATIENT, so a new FFT size costs milliseconds
 // and may be planned on the feeding thread. Call before SetAnalyzer.
 void SetDisplayPlanEstimate(int disp, int estimate);
-// AetherSDR patch 25 (retune rotation): with it on, every LO change given by
+// AetherSDR patch B2 (retune rotation): with it on, every LO change given by
 // SetAnalyzerLo() is marked in the input stream `latencyMs` later, and the
 // samples of an FFT window taken before the last change are rotated onto the
 // newest LO, so a frame stays coherent while a drag moves the DDC.
@@ -547,7 +558,7 @@ void SetDisplayPlanEstimate(int disp, int estimate);
 // drop the frame). Call SetAnalyzerLo() from the thread that feeds Spectrum0,
 // with the samples received but not yet passed to it as pendingSamples.
 void SetAnalyzerRetune(int disp, int enable, double iqRateHz, double latencyMs);
-// AetherSDR patch 26 (quick fill): `mode` 1 = a pan's re-centre (the part
+// AetherSDR patch B3 (quick fill): `mode` 1 = a pan's re-centre (the part
 // the older samples cannot cover gets a short FFT of the newest samples at
 // once, growing), 2 = another change (from a quarter window), 3 = a band
 // change (no quick fill). qfLen / qfMode report a quick fill in the frame
@@ -585,6 +596,21 @@ void SynchronizeChannelWorkerForTest(int channel);
 // Queues a correction-file restore on a TX channel's PureSignal correction
 // thread. AetherSDR calls it only from wdsp_calcc_teardown_test (patch 22).
 void PSRestoreCorr(int channel, char* filename);
+
+// PureSignal (calcc.c), driven by core/dsp/WdspChannel's pureSignal*() wrappers
+// for the Hermes-Lite 2 (Hl2PureSignal). TX channels only.
+void pscc(int channel, int size, double* tx, double* rx);
+void PSSaveCorr(int channel, char* filename);
+void SetPSRunCal(int channel, int run);
+void SetPSMox(int channel, int mox);
+void GetPSInfo(int channel, int* info);
+void SetPSControl(int channel, int reset, int mancal, int automode, int turnon);
+void SetPSLoopDelay(int channel, double delay);
+void SetPSMoxDelay(int channel, double delay);
+double SetPSTXDelay(int channel, double delay);
+void SetPSHWPeak(int channel, double peak);
+void GetPSMaxTX(int channel, double* maxtx);
+void SetPSFeedbackRate(int channel, int rate);
 
 #ifdef __cplusplus
 }

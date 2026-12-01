@@ -118,6 +118,10 @@ AnanRxDsp::RebuildResult AnanRxDsp::buildChannel(const Config& config)
     // at that default, band noise alone peaked at +8 dBFS on a Brick3 and
     // every speech peak clipped (offline WDSP harness, brick3-angelia).
     wc.rxPanelGain = 1.0;
+    // From upstream #7409 (v26.11.4): WDSP's FM limiter, FM only (FM bypasses
+    // the AGC). With the unity panel above, open-squelch FM noise no longer
+    // runs past full scale; a full-deviation tone plays at about 0.47.
+    wc.fmLimiter = true;
     // brick3-angelia: mono, as Thetis defaults. WDSP's binaural default put
     // the audio's Hilbert transform in the right ear: on a Brick3 recording
     // the ears correlated 0.000 in USB and LSB, heard as fake stereo.
@@ -326,7 +330,7 @@ void AnanRxDsp::onDdcRetuned(double hz)
 {
     if (!(hz > 0.0))
         return;
-    // What kind of change (WDSP patch 26, as the aether-ui Thetis): a pan's
+    // What kind of change (WDSP patch B3, as the aether-ui Thetis): a pan's
     // re-centre (armed by AnanBackend) may be quick-filled; a jump past
     // 0.9 x the rate that is not one is a band change; anything else waits
     // for a quarter window before its new part shows.
@@ -920,7 +924,7 @@ void AnanRxDsp::carryQuickOntoFrameGrid()
 
 void AnanRxDsp::classifyFramePoints()
 {
-    // What each frame point is (WDSP patches 25 / 26): real -- inside the part
+    // What each frame point is (WDSP patches B2 / B3): real -- inside the part
     // of the band the frame's samples all cover; quick -- outside it, filled
     // from a short FFT of the newest samples; none -- outside, no quick fill.
     const std::size_t n = m_bins.size();
@@ -1052,7 +1056,7 @@ void AnanRxDsp::setPanFftSize(int fftSize)
 {
     m_config.panFftSize = std::max(0, fftSize);
     // Mid-rebuild the incoming analyzer takes it at install; a running one
-    // re-plans now, in milliseconds (estimated plans, WDSP patch 24). The
+    // re-plans now, in milliseconds (estimated plans, WDSP patch B1). The
     // trace is kept: the grid it sits on does not change with the FFT size.
     if (m_analyzer && !m_rebuildInFlight)
         m_analyzer->setFftSize(m_config.panFftSize);
@@ -1167,7 +1171,7 @@ void AnanRxDsp::processIqBlock(const std::vector<std::complex<float>>& iq)
     retargetAnalyzerIfSettled();
     AnanPanAnalyzer::FrameTag tag;
     if (spectrumFrameDue() && m_analyzer->takeFrame(m_bins, &tag) && !tag.empty()) {
-        // The frequency the frame was computed for (WDSP patch 25), and what
+        // The frequency the frame was computed for (WDSP patch B2), and what
         // its samples cover; an untagged frame is at the DDC as it is now.
         m_frameLoHz = tag.loHz > 0.0 ? tag.loHz : m_ddcLoHz;
         m_frameValidLowHz = tag.validLowHz;

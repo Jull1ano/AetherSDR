@@ -19,6 +19,7 @@
 #include "models/RadioModel.h"
 #include "models/BandSettings.h"
 #include "models/AntennaGeniusModel.h"
+#include "models/MicrohamTrioModel.h"
 #include "models/SliceLinkPolicy.h"
 #include "core/AppSettings.h"
 #include "core/FirmwareCurrency.h"
@@ -77,6 +78,7 @@
 
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #ifdef HAVE_MIDI
@@ -87,6 +89,7 @@
 #include "core/ShuttleRateIntegrator.h"
 #endif
 #include "core/ShortcutManager.h"
+#include "ControlActionRegistry.h"
 #include "core/SpectrogramBuffer.h"
 #include "core/SignalClassifier.h"
 #include "core/TgxlConnection.h"
@@ -141,12 +144,15 @@ namespace AetherSDR {
 enum class RadioSliceSelectionSource;
 
 class AetherClockApplet;
+class Ft8SpotFeed;
+class RadioAgentClient;
 class WsprSpotFeed;
 class AetherClockEngine;
 class AetherClockModel;
 class AntennaAnalyzerModel;
 class AetherLabWidget;
 class AutomationServer;
+class ShortcutTooltips;
 class CanonWindow;
 class ConnectionPanel;
 class Ctr2ProxyModel;
@@ -173,6 +179,7 @@ class UiTickLagMeter;
 class WhatsNewDialog;
 class Nr2WisdomDialog;
 class ProfileManagerDialog;
+class RadioHealthDialog;
 class HelpDialog;
 class SupportDialog;
 class SettingsBrowserDialog;
@@ -281,6 +288,7 @@ public:
     static constexpr int ShortcutFireNoDirectHandler = 2;  // event-filter action (ptt_hold, CW keys)
     static constexpr int ShortcutFireTxBlocked       = 3;  // keysTx action, allowTx false
     static constexpr int ShortcutFireTxOk            = 4;  // keysTx handler ran
+    static constexpr int ShortcutFireTxDriveBlocked  = 5;  // setsTxDrive action, power ceiling armed
     // Fire a registered ShortcutManager action by id — the exact path a MIDI
     // controller mapping takes (see fireShortcut in MainWindow_Controllers.cpp).
     // Used by the automation bridge (#3646) to reach MIDI/shortcut-only actions
@@ -288,7 +296,7 @@ public:
     // actions registered keysTx (the caller decides policy; the registration
     // site declares the data). Returns a ShortcutFire* code.
     Q_INVOKABLE int fireShortcutAction(const QString& id, bool allowTx);
-    int fireShortcutAction(const QString& id, bool allowTx,
+    int fireShortcutAction(const QString& id, bool allowTx, bool txCeilingArmed,
                             const std::shared_ptr<TxController>& controller);
     // injectKeyEventForAutomation result codes (plain ints, same reason as
     // above). Delivers a real KeyPress/KeyRelease through the application
@@ -300,8 +308,10 @@ public:
     static constexpr int KeyInjectNotConsumed = 3;  // delivered, no momentary handler claimed it
     static constexpr int KeyInjectTxOk        = 4;  // keysTx press delivered and consumed
     static constexpr int KeyInjectUnbound     = 5;  // known action id with no key binding
+    static constexpr int KeyInjectTxDriveBlocked = 6;  // ceiling armed: setsTxDrive PRESS, or a lease key on a drive slider
     Q_INVOKABLE int injectKeyEventForAutomation(const QString& spec, bool press, bool allowTx);
     int injectKeyEventForAutomation(const QString& spec, bool press, bool allowTx,
+                                    bool txCeilingArmed,
                                     const std::shared_ptr<TxController>& controller);
     // Workspace-canvas bridge hook (RFC #4887 phase 4): status / enable /
     // disable / place, driven by the `workspace` automation verb.  Returns
@@ -323,6 +333,7 @@ public:
     QJsonObject automationKiwiSdrSnapshot() const;
     // Status-bar TX-timer state for the bridge `get txtimer` verb.
     QJsonObject automationTxTimerSnapshot() const;
+    QJsonObject automationSerialSnapshot() const;  // `serial` model (#6972)
     // Unified-title-bar introspection + drive-the-real-control actions for the
     // agent automation bridge (`titlebar` model / `titlebar` verb).
     QJsonObject automationAppletPanelSnapshot() const;
@@ -368,6 +379,7 @@ signals:
     // both branches of that callback; RadioSetupDialog uses it to reconcile
     // the Network-tab toggle. MainWindow persists the result independently.
     void automationBridgeStartResult(bool ok);
+    void agentActivityChanged(const QString& text, const QString& agent);
 
 protected:
     void showEvent(QShowEvent* event) override;
@@ -388,9 +400,10 @@ protected:
     void restoreNativeClientRect(const QString& role);
     // Windows 11: colour the DWM window border to color.background.app.
     void applyWindowsFrameColor();
-    // Inset the central widget and status bar by the non-client resize band,
-    // which Qt reports as zero on Windows 11 (#7077). The band is a
-    // per-monitor device-pixel figure, so this re-runs whenever it can move.
+    // Windows 11: inset the central widget and status bar by the resize band
+    // so controls stay clear of the WM_NCHITTEST resize zone, and while
+    // maximized by Qt's excess over the native client (#7077). Both are
+    // per-monitor device-pixel figures, so this re-runs whenever they can move.
     void applyNonClientBandInsets();
     // Qt delivers DevicePixelRatioChange to event(), never to changeEvent().
     bool event(QEvent* event) override;
@@ -441,6 +454,13 @@ private slots:
     void applyOperatorTuningStep(int stepHz);
 
 private:
+    void refreshPanZoomControls();
+    // Why a native-span B/S cannot act on this pan right now, or nullopt.
+    // The B/S enable and every command path ask this one question.
+    std::optional<QString> nativePanZoomBlockedReason(const PanadapterModel* pan) const;
+    // The active band plan's zoom region (low, high MHz) at a frequency.
+    std::optional<std::pair<double, double>> bandPlanZoomRegion(double frequencyMhz,
+                                                                bool segment) const;
     enum class TuneIntent {
         IncrementalTune,
         AbsoluteJump,
@@ -507,6 +527,7 @@ private:
     // than tuning it somewhere it hears nothing. A backend that reports no
     // range leaves every band enabled (the Flex behaviour).
     void applyTuningRangeToOverlayMenu(SpectrumOverlayMenu* menu) const;
+    void applyTuningRangeToBandApplet() const;
     // Push RadioCapabilities' notch fields into one panadapter: the +TNF
     // button's visibility, the right-click add/remove entries, the depth and
     // permanence submenus, and the width clamps on drag-resize.
@@ -525,6 +546,7 @@ private:
     // from applyCapabilitiesToUi() because overlay menus are also built lazily
     // as pans appear, and those sites must seed a new menu with the current
     // value — the same reason applyTuningRangeToOverlayMenu() exists.
+    bool panWnbSupported() const;
     void applyRadioSideDspToPanDisplay(SpectrumWidget* sw) const;
 
     // AppSettings key for a pan's persisted RF gain, scoped by radio family:
@@ -684,7 +706,7 @@ private:
     // One status-bar notice per connect session for a control this radio
     // cannot honor. Shared by the commandDropped path and by the
     // capability gates that refuse BEFORE the send (M0, #5263).
-    void showUnsupportedControlNotice();
+    void showUnsupportedControlNotice(const QString& message = {});
     // An antenna button or combo refused a pick because the radio published no
     // port to choose (AntennaChoiceGate.h). Log it and say so, once a session.
     void announceAntennaChoiceRefused(bool tx);
@@ -742,6 +764,10 @@ private:
     QString txAudioPathBlockMessage(TxAudioPathBlock block) const;
     bool showTxAudioPathErrorIfBlocked(); // MainWindow_DspApplets.cpp
     void updateTxAudioPathNotice(); // MainWindow_DspApplets.cpp
+    bool txMicChainReady() const;   // MainWindow_DspApplets.cpp
+    void refreshTxMicReadyIndicators(); // MainWindow_DspApplets.cpp
+    void noticeVoiceKeyWithoutInput(); // MainWindow_DspApplets.cpp
+    NoInputVoiceKeyNotice m_noInputVoiceKeyNotice;
     // Binds the Flex-shaped voice controls — PROC and its NOR/DX/DX+ level — to
     // the client-side compressor on a backend that modulates on this host, and
     // publishes that compressor's gain reduction as the TX:COMPPEAK meter.
@@ -799,6 +825,9 @@ private:
                                                   const QString& profileId,
                                                   bool selectSlice);
     void clearKiwiSdrVirtualAntennaForSlice(int sliceId);
+    // The clear above, only while the slice holds anything it undoes; for a
+    // caller that may repeat it often (a TCI RX-antenna set).
+    void clearKiwiSdrVirtualAntennaIfHeld(int sliceId);
     void prepareKiwiSdrBandRecallForPan(const QString& panId);
     bool finishPreparedKiwiSdrBandRecallForSlice(SliceModel* slice);
     void finishPreparedKiwiSdrBandRecallForPan(const QString& panId);
@@ -924,6 +953,7 @@ private:
     // connection when either endpoint dies, and the old backend is destroyed before
     // the new one is built, so no duplicates. Guarded anyway - see the body.
     void wireBackendSeam(AetherSDR::IRadioBackend* backend);
+    void wirePureSignalApplet(AetherSDR::IRadioBackend* backend);
     void noteBandRecallForPan(const QString& panId);
     void wirePanadapter(PanadapterApplet* applet);
     // Display panel → "Clone to all Pans". Copies every Display setting from
@@ -935,11 +965,21 @@ private:
     // The waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsWaterfallRate() const;
     void scheduleClientWaterfallRateSave(int panIndex, int rate);
+    // "Link display rates across pans" (#6799): while on, an operator move of
+    // FFT FPS or the waterfall rate on one pan goes to every open pan. One flag
+    // per radio in the ClientDisplay document; the cache is reloaded on each
+    // connection edge and pushed to every pan's Display panel.
+    bool m_linkPanDisplayRates{false};
+    void reloadLinkPanDisplayRates();
+    void setLinkPanDisplayRates(bool on);
+    QList<PanadapterApplet*> displayRateTargets(PanadapterApplet* source) const;
     // FFT FPS and the dBm scale, which a Flex stores for a pan and a radio
     // with no display engine does not. Same store and deferral as the
     // waterfall rate, only where the backend declares the client the owner.
     bool clientPersistsFftFps() const;
     void scheduleClientFftFpsSave(int panIndex, int fps);
+    // Per-pan spot marker visibility (#5711). Always client-owned.
+    void scheduleClientSpotMarkersOnPanSave(int panIndex, bool on);
     bool clientOwnsPanDbmRange() const;
     void adoptClientOwnedDbmRange(const QString& panId, int panIndex,
                                   float minDbm, float maxDbm);
@@ -975,6 +1015,8 @@ private:
     void routeRttyDecoderOutput();
     void refreshRttyDecodeState();
     void refreshRttyInputStatus();
+    void onRttyDecoderMarkChosen(int hz);
+    void onRttyDecoderShiftChosen(int hz);
     // The RTTY pane's ✕: persist "operator does not want this window" and
     // re-run the refresh, which stops the decoder (#5353).
     void onRttyPanelCloseRequested();
@@ -987,6 +1029,33 @@ private:
     void enableNr2WithWisdom();  // Wisdom-gated NR2 enable (shared by VFO + overlay)
     void updateNr2Availability(); // Disable NR2 when Opus is active (#1597)
     void registerShortcutActions();
+    // Actions declared once and published to keyboard + MIDI
+    // (ControlActionRegistry; MainWindow_ControlActions.cpp).
+    void registerControlActions();
+    void showShortcutNotice(const QString& text, int durationMs);
+    // Logged and announced once while its notice is up.
+    void refuseControlAction(const QString& name, bool transmitSetup = false);
+    QAction* findMenuAction(const QStringList& path) const;
+    void fireCwxMacro(int index, const TxController::Input& input);  // F1..F12 = 0..11
+    // F<id> on the voice keyer for an outside input, started under that
+    // input's request; false when the slot cannot play now.
+    bool fireVoiceKeyerSlot(int id, const TxController::Input& input);
+    // Band stack stepping and the band-plan strip toggle (registry actions).
+    bool hasBandStackEntries() const;
+    // Pan ids as the operator sees them: the workspace canvas order when it
+    // is on, else the main window's layout order, then any floating pans.
+    QStringList panIdsInScreenOrder() const;
+    void stepBandStack(int direction);
+    void toggleBandPlanStrip();
+    // CW decoder RX on/off, the Radio Setup "Decode: RX" switch.
+    bool cwDecodeRxEnabled() const;
+    void setCwDecodeRxEnabled(bool on);
+    // RTTY decoder on/off, the Radio Setup RTTY decode switch.
+    bool rttyDecodeEnabled() const;
+    void setRttyDecodeEnabled(bool on);
+    void nudgeActiveSliceSteps(int steps);
+    void cycleBandAction(int direction);
+    void cycleModeAction(int direction);
     void applyUiScale(int pct);
     void stepUiScale(int direction);  // +1 = zoom in, -1 = zoom out
     void reapplyStartupGeometryAfterShow();
@@ -1031,7 +1100,7 @@ private:
     // propagate the frameless toggle without an explicit qobject_cast branch.
     //
     // Slot must be typed QPointer<ConcreteDialog> so the ctor args match.
-    // Example: showOrRaisePersistent(m_profileManagerDialog, &m_radioModel);
+    // Example: showOrRaisePersistent(m_bandscopeDialog, &m_radioModel);
     template <class T, class... Args>
     void showOrRaisePersistent(QPointer<T>& slot, Args&&... ctorArgs);
 
@@ -1146,10 +1215,8 @@ private:
     void wireLocalVoiceKeyer();
     VoiceKeyerSource voiceKeyerSource() const;
     void applyVoiceKeyerSource();
+    // The keyer-source chooser behind the DVK panel's settings button.
     void showVoiceKeyerSourceMenu(const QPoint& globalPos);
-    // Where to pop the chooser when it is opened from the keyboard: under the
-    // DVK indicator when that is on screen, otherwise the window's centre.
-    QPoint voiceKeyerSourceMenuAnchor() const;
     void showNr2ParamPopup(const QPoint& globalPos);
     void showNr4ParamPopup(const QPoint& globalPos);
     void showDfnrParamPopup(const QPoint& globalPos);
@@ -1160,7 +1227,9 @@ private:
     void publishRadioStateMqtt();
     void refreshRadioStateDriveAuthority();
 #endif
-    void applyPanLayout(const QString& layoutId);
+    // Returns the layout in effect afterwards: previousLayout when nothing
+    // changed, a smaller one when a refused close stopped a shrink.
+    QString applyPanLayout(const QString& layoutId, const QString& previousLayout);
     void startCanvasPanLayoutSettle(const QString& layoutId, int expectedPanCount);
     void settleCanvasPanLayout(const QString& layoutId, int expectedPanCount,
                                int attemptsRemaining, quint64 generation);
@@ -1291,6 +1360,11 @@ private:
     void pushCwPaddleState(const QString& source = {},
                            quint64 traceId = 0, quint64 sourceMs = 0);
     bool handleCwMomentaryShortcut(QKeyEvent* keyEvent, QEvent::Type eventType);
+    // The CW, PTT-hold and Monitor-hold handlers, in that order.
+    bool dispatchMomentaryKey(QKeyEvent* keyEvent, QEvent::Type eventType);
+    // A sided Ctrl/Shift/Alt event as per-side edges through
+    // dispatchMomentaryKey(); nullopt when the side is unknown (#7354).
+    std::optional<bool> handleSidedModifierEvent(QKeyEvent* keyEvent, QEvent::Type eventType);
     bool handleScopedCwMomentaryShortcut(const QString& action, bool press,
                                          const std::shared_ptr<TxController>& controller,
                                          bool keyboard = true);
@@ -1419,7 +1493,9 @@ private:
     QPointer<class AtuPreTuneDialog> m_kat500PreTuneDialog;
     Kpa500Connection  m_kpa500Conn;      // Elecraft KPA500 amplifier, serial or raw TCP
     RfkitConnection   m_rfkitConn;       // RF-KIT amplifier, REST/JSON over HTTP (default port 8080)
-    Kpa1500Connection m_kpa1500Conn;     // Elecraft KPA1500 amplifier, TCP control/status on port 1500 (#4097)
+    MicrohamTrioModel m_trioModel;       // microHAM Trio antenna switch (web socket, port 80)
+    class MicrohamTrioRadioLink* m_trioLink = nullptr;   // its ports in the antenna menus
+    Kpa1500Connection m_kpa1500Conn;     // Elecraft KPA1500 amplifier, TCP or UDP on port 1500 (#4097)
     BandPlanManager*  m_bandPlanMgr{nullptr};
 #ifdef HAVE_CW_RX_BACKENDS
     void selectCwRxBackend(const QString& backend);
@@ -1467,6 +1543,16 @@ private:
     // The WSPR receiver on the radio (tools/wspr-agent): its spots for
     // SpotHub and the panadapter. Main thread; it only polls HTTP.
     WsprSpotFeed*        m_wsprFeed{nullptr};
+    Ft8SpotFeed*         m_ft8Feed{nullptr};
+    // Reserves the WSPR receiver's slice in RadioModel when the receiver
+    // at `radio` names one, then calls `done`. Waits at most
+    // kWsprSliceReadMs: a radio without the receiver refuses at once.
+    // Asks one receiver on the radio which slice is its own and reserves it
+    // under `label`. Takes ownership of `client`.
+    void readReceiverSlice(RadioAgentClient* client, const QString& label,
+                           const QHostAddress& radio, std::function<void()> done);
+    static constexpr int kWsprSliceReadMs = 1000;
+    static constexpr int kWsprSliceRecheckMs = 500;
     PropForecastClient*  m_propForecast{nullptr};
 #ifdef HAVE_WEBSOCKETS
     FreeDvClient*      m_freedvClient{nullptr};
@@ -1542,12 +1628,39 @@ private:
     // spot id, so an "add" for a callsign already on this band updates the
     // existing spot instead of minting a duplicate (#2906).
     QHash<QString, int> m_n1mmSpotIdByKey;
+
+    // WSJT-X Rx/Tx frequency overlay (#4526). One live entry per WSJT-X
+    // instance id — a second instance on another slice/band gets its own
+    // marker, same per-instance keying #3595 established for spot placement.
+    // Swept by the existing passiveSpotExpiryTimer (MainWindow_Spots.cpp):
+    // an instance that stops reporting Status (exited without a clean Close,
+    // network dropped) has its marker cleared rather than sitting on a stale
+    // frequency forever.
+    QHash<QString, WsjtxStatus> m_wsjtxInstances;
+    QHash<QString, qint64> m_wsjtxInstanceLastSeenMs;
+    void rebuildWsjtxMarkers();
     // External controllers run on a dedicated worker thread (#502)
     QThread*             m_extCtrlThread{nullptr};
 #ifdef HAVE_SERIALPORT
     SerialPortController* m_serialPort{nullptr};
     FlexControlManager*   m_flexControl{nullptr};
     bool                  m_flexControlConnected{false};
+    // Observed serial PTT/CW port state, as last reported by the controller
+    // (#6972). Radio Setup and the `serial` bridge model read this, never the
+    // SerialPortOpen request setting.
+    bool                  m_serialPortOpen{false};
+    QString               m_serialPortDevice;
+    QString               m_serialPortError;      // empty unless the last open failed
+    int                   m_serialPortErrorCode{0};
+    int                   m_serialPortFailureKind{0};  // SerialOpenFailureKind
+    QString               m_serialPortGroup;
+    QPointer<QMessageBox> m_serialOpenErrorBox;   // one at a time, never stacked
+    quint64               m_serialSettingsRevision{0};
+    void queueSerialPortSettings();
+    void handleSerialConnectionState(bool open, const QString& device,
+                                     const QString& error, int nativeCode,
+                                     int failureKind, const QString& group);
+    void showSerialOpenError(const SerialOpenFailure& failure);
 #endif
     QTimer               m_flexCoalesceTimer;
     double               m_flexTargetMhz{-1.0};
@@ -1559,6 +1672,8 @@ private:
     void togglePanZoomModeForPan(const QString& panId, bool segmentZoom);
     void setPanZoomMode(bool segmentZoom, bool enable);
     void zoomActivePanadapter(double factor);
+    // Absolute span centered on the active slice, clamped to the pan's limits.
+    bool setActivePanSpan(double bandwidthMhz);
 #ifdef HAVE_HIDAPI
     HidEncoderManager*   m_hidEncoder{nullptr};
     static QString hidEncoderDefaultAction(int encoderIndex);
@@ -1817,6 +1932,7 @@ private:
     // invokes the verb that record names.
     QPointer<BandscopeDialog> m_bandscopeDialog;
     QPointer<MemoryDialog> m_memoryDialog;
+    QPointer<RadioHealthDialog> m_radioHealthDialog;
     QPointer<NetSchedulerDialog> m_netSchedulerDialog;
     NetScheduler* m_netScheduler{nullptr};
     NetReminderBanner* m_netReminderBanner{nullptr};
@@ -1882,6 +1998,7 @@ private:
     QAction*         m_aetherialAction{nullptr};
     QAction*         m_cwKeyerAction{nullptr};
     QAction*         m_copyAssistAction{nullptr};
+    QAction*         m_voiceKeyerAction{nullptr};
     QAction*         m_gpsDashboardAction{nullptr};
     QAction*         m_agcTCalibrationMenuAction{nullptr};
     // Single owner of every Tools ▸ enable/visible/tooltip decision. Called from
@@ -1950,7 +2067,6 @@ private:
     void openFirmwareUpdate();
     QLabel* m_stationLabel{nullptr};
     QLabel* m_stationNickLabel{nullptr};
-    QLabel* m_automationChip{nullptr};    // shown only under AETHER_AUTOMATION (#3646)
     QLabel* m_gpsLabel{nullptr};
     QLabel* m_gpsStatusLabel{nullptr};
     QLabel* m_bandStackIndicator{nullptr};
@@ -1985,6 +2101,10 @@ private:
     QWidget* m_pgxlContainer{nullptr};
     QLabel*  m_pgxlIndicator{nullptr};   // top row: "AMP"
     QLabel*  m_pgxlStateLabel{nullptr};  // bottom row: OPERATE / STANDBY
+    QLabel*  m_kpa500Separator{nullptr};
+    QWidget* m_kpa500Container{nullptr};
+    QLabel*  m_kpa500Indicator{nullptr};   // top row: "KPA"
+    QLabel*  m_kpa500StateLabel{nullptr};  // bottom row: FAULT / TX / OPERATE / STANDBY / OFF / –
     QLabel* m_txIndicator{nullptr};
     QLabel* m_gpsDateLabel{nullptr};
     QLabel* m_gpsTimeLabel{nullptr};
@@ -2055,6 +2175,27 @@ private:
     bool m_paCurrentStatusPreferred{false};
     float m_lastPaTempC{0.0f};
     bool m_userDisconnected{false};  // true after explicit disconnect, blocks auto-connect
+    bool m_startupConnectSuperseded{false};
+    quint64 m_radioChoiceGeneration{0};
+    bool m_radioDisconnectPending{false};
+    quint64 m_radioTeardownToken{0};
+    std::function<void()> m_afterRadioDisconnect;
+    void connectSelectedRadio(const RadioInfo& info);
+    void armRadioSwitchTimeout();
+    QJsonObject m_activeRadioTarget;
+    QJsonObject m_pendingRadioTarget;
+    QJsonObject m_previousRadioTarget;
+    QJsonObject m_failedRadioTarget;
+    QString m_radioSwitchPhase;
+    QPointer<QDialog> m_radioSwitchPrompt;
+    QPointer<QDialog> m_radioSwitchFailurePrompt;
+    void beginExplicitRadioChoice();
+    void requestRadioTarget(const QJsonObject& target);
+    void performRadioSwitch(const QJsonObject& target);
+    void continueRadioSwitch(quint64 generation);
+    void awaitRadioTeardown();
+    void failRadioSwitch(const QString& reason);
+    void handleRadioTabAction(const QString& id, const QString& action);
     bool m_commandDroppedNoticeShown{false};  // one status-bar notice per connect session (M0, #5263)
     // Slice lifecycle refusals already shown this connect session, keyed
     // "<operation>\n<reason>": one notice per distinct refusal, so a control
@@ -2076,11 +2217,6 @@ private:
     // Last SmartLink radio list, cached because the title bar has to redraw the
     // tabs on LAN discovery events too and SmartLink only pushes on change.
     QList<WanRadioInfo> m_smartLinkRadios;
-    // The last session's radio, as its tab read while connected.  It keeps a
-    // visible tab after an unexpected drop, so the "Link lost" alarm always has
-    // somewhere to show; cleared when the operator disconnects on purpose or
-    // removes that tab.
-    RadioTabEntry m_lastSessionTab;
     static constexpr int kMaxAutoConnectAttempts = 3;
     QDialog* m_reconnectDlg{nullptr}; // shown on unexpected disconnect, dismissed on reconnect
     QString m_terminalConnectionError; // preserved until the next explicit connect
@@ -2232,6 +2368,7 @@ private:
     bool m_serialCwPaddleHeld{false};
     void captureLocalCwPaddleInput(bool held);
     bool m_cwRightPaddleActive{false};
+    ShortcutSidedModifierTracker m_sidedModifiers;
     QPointer<QWidget> m_sliderShortcutLease;
     QTimer m_sliderShortcutLeaseTimer;
     struct SwrSweepSample {
@@ -2286,7 +2423,8 @@ private:
     SwrSweepState m_swrSweep;
     QTimer m_swrSweepTimer;
     // Polls the shared client compressor for the TX:COMPPEAK meter and mirrors
-    // its enable state back onto PROC. ClientComp has no change notification.
+    // its enable state back onto PROC, and the shared ClientEq enables back onto
+    // the graphic EQ. Neither has a change notification.
     QTimer m_hostVoiceChainTimer;
     // Last PROC state pushed onto that compressor, so the NOR/DX/DX+ presets are
     // only written when the operator actually changed the level (they overwrite
@@ -2320,6 +2458,11 @@ private:
     bool m_waitingForFirstPanadapterFrame{false};
     QString m_panadapterConnectionAnimationLabel;
     ShortcutManager m_shortcutManager;
+    ControlActionRegistry m_controlActions;
+    ShortcutTooltips* m_shortcutTooltips{nullptr};  // child; names bound keys on buttons
+    int m_lastRecalledMemoryPosition{-1};  // memory_next/prev cursor
+    QString m_lastRefusedAction;           // refusal notice de-duplication
+    int m_lastBandPlanFontSize{6};         // band_plan_toggle restores this
     UpdateChecker* m_updateChecker{nullptr};
     // Install update in place (RFC #5304): outlives the Updates window, so
     // a staged release installs on quit (closeEvent).
@@ -2415,6 +2558,9 @@ private:
                              bool persist = true);
     void setSessionCenterLockForSlice(int sliceId, bool on);
     void clearCenterLockForPan(const QString& panId, bool clearPersistedIntent = false);
+    // Operator close: forgets the pan's Center Lock and Lock view setting only
+    // if the model accepts it.
+    bool closePanForgettingCenterLock(const QString& panId);
     void clearCenterLockForSlice(int sliceId, bool clearPersistedIntent = false);
     // serial + "/" + station: per-client persistence identity so co-located
     // MultiFlex instances don't inherit or clobber each other's lock intent.
@@ -2425,6 +2571,44 @@ private:
     void snapCenterLocksForTuningSlice(SliceModel* slice, double mhz,
                                        bool sendCommand);
     void holdCenterLockTuneTarget(SliceModel* slice, double mhz);
+
+    // Lock view — per-pan mode that holds the visible range while tuning, so
+    // the slice moves inside a fixed view (PanViewLockPolicy.h). Mutually
+    // exclusive with Center Lock on the same pan. The SpectrumWidget owns the
+    // live flag; this is the persisted intent by radio/station + pan index
+    // (ViewLockSettings.h). The locked range itself is radio-owned, never saved.
+    QHash<QString, QSet<int>> m_viewLockedPanIndicesByRadio;
+    // Lock (true) or unlock (false) chosen per pan index while disconnected.
+    // restoreViewLockForPan() applies and saves each on the next radio: an
+    // unlock at once, a lock once that radio can hold. A connection that ends
+    // first (ANAN, an Icom left in Center) drops what is left.
+    QHash<int, bool> m_pendingViewLockByPanIndex;
+    bool m_viewLockPendingSawConnection{false};
+    bool panViewLocked(const QString& panId) const;
+    // True when panId's view is locked and already shows mhz: a jump there
+    // tunes in place, so nothing may recenter or recall a band stack for it.
+    bool lockedViewShows(const QString& panId, double mhz) const;
+    // A locked view's range is frozen: refuse an operator pan/zoom command for
+    // panId and say why on the status bar. Returns true when refused.
+    bool refuseViewLockedRangeChange(const QString& panId);
+    // False when Lock view forbids the tune-driven recenter `intent` would do.
+    bool viewLockAllowsRecenter(const SliceModel* slice, double mhz,
+                                TuneIntent intent) const;
+    void loadViewLockSettings();
+    void saveViewLockSettings() const;
+    void setViewLockForPan(const QString& panId, bool locked, bool persist = true);
+    // Records panIndex's lock under the connected radio; writes on a change.
+    void storeViewLockIntent(int panIndex, bool locked);
+    // An accepted operator close forgets the pan's lock. panIndex is read
+    // before the close: a native close destroys the widget that carries it.
+    void forgetViewLockForClosedPan(const QString& panId, int panIndex);
+    void restoreViewLockForPan(const QString& panId);
+    // The span fraction panId can hold: 1.0 when disconnected (permissive),
+    // 0.0 when the radio declares no PanViewHold or this pan is not holding.
+    double viewLockHoldFraction(const QString& panId) const;
+    void syncViewLockAvailability(const QString& panId);
+    // Every capability publication, including each connect and disconnect.
+    void onViewLockCapabilitiesChanged(bool connected);
     double centerLockDisplayFrequency(const SliceModel* slice, double mhz) const;
     void recenterCenterLockForPan(const QString& panId);
     void recenterCenterLocks();
@@ -2482,6 +2666,8 @@ private:
 #if defined(Q_OS_MACOS) || defined(HAVE_PIPEWIRE)
     DaxBridge* m_daxBridge{nullptr};
     QString m_savedMicSelection;  // restore on stopDax
+    RadioControlSession m_daxMicOverrideSession{};
+    quint64 m_daxMicOverrideRevision{0};
     bool startDax();
     void stopDax();
     // #2895: react to per-slice DAX channel (re)assignment while the bridge is

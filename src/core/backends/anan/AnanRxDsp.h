@@ -292,13 +292,13 @@ public:
     // brick3-angelia: the DDC frequency was just sent to the radio (P2Client's
     // ddcFrequencySent, on this thread, in order with the IQ). The analyzer
     // marks the change in its input and rotates older samples onto the new
-    // frequency (WDSP patch 25), and the trace's running average is kept in
+    // frequency (WDSP patch B2), and the trace's running average is kept in
     // absolute frequency, so a drag that moves the DDC neither doubles nor
     // smears the spectrum.
     void onDdcRetuned(double hz);
 
     // brick3-angelia: the DDC frequency sent next is a pan's re-centre (the
-    // only LO change the analyzer may quick-fill at once, WDSP patch 26).
+    // only LO change the analyzer may quick-fill at once, WDSP patch B3).
     // AnanBackend sets it around the send, on this thread.
     void armPanRetune(bool on);
 
@@ -546,7 +546,7 @@ private:
     std::vector<float> m_trace;
     std::vector<float> m_carry;     // scratch for carryOntoFrameGrid()
     PanWindow m_traceWindow;        // the part of the band m_trace covers
-    // brick3-angelia (WDSP patch 25): the DDC frequency now, the one the frame
+    // brick3-angelia (WDSP patch B2): the DDC frequency now, the one the frame
     // in hand was computed for and the one the running trace sits at, Hz
     // (0 = not known), and which points of the frame its samples cover.
     double m_ddcLoHz = 0.0;
@@ -554,7 +554,7 @@ private:
     double m_traceLoHz = 0.0;
     double m_frameValidLowHz = -1.0e12;
     double m_frameValidHighHz = 1.0e12;
-    // brick3-angelia (WDSP patch 26, after the aether-ui Thetis): what each
+    // brick3-angelia (WDSP patch B3, after the aether-ui Thetis): what each
     // frame point is, and the quick fill the frame carries.
     static constexpr unsigned char kPointNone = 0;
     static constexpr unsigned char kPointReal = 1;

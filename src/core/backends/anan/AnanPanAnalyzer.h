@@ -38,7 +38,7 @@ public:
         // power of two in kSmallestFftSize..kMaxFftSize. A smaller FFT follows
         // signals faster and looks grainier; a larger one averages more bins
         // into each point, so the trace is calmer and slower. Live: see
-        // setFftSize() (the plans are estimated, WDSP patch 24).
+        // setFftSize() (the plans are estimated, WDSP patch B1).
         int fftSize = 0;
         // brick3-angelia: WDSP's analyzer window, 0..kWindowCount-1:
         // 0 rectangular, 1 Blackman-Harris (4-term), 2 Hann, 3 flat-top,
@@ -61,15 +61,15 @@ public:
         // the view is zoomed (Thetis's "1 Hz BW" behaviour).
         int normPoints = 0;
         // brick3-angelia: the time from a DDC frequency going out to the first
-        // sample taken at it (WDSP patch 25's retune rotation; see setLo()).
+        // sample taken at it (WDSP patch B2's retune rotation; see setLo()).
         // AETHER_ANAN_RETUNE_LATENCY_MS overrides it for a bench.
         double retuneLatencyMs = 2.5;
     };
 
-    // What a frame is computed for (WDSP patch 25): the DDC frequency its
+    // What a frame is computed for (WDSP patch B2): the DDC frequency its
     // samples were rotated onto, and the part of the band they all cover, Hz
     // relative to that frequency. loHz 0 = not known (no setLo() yet).
-    // WDSP patch 26: points outside validLow..High may carry a quick fill (a
+    // WDSP patch B3: points outside validLow..High may carry a quick fill (a
     // short FFT of the newest samples, qfLen points; 0 = none) -- a stand-in
     // until a full window of new samples covers them.
     struct FrameTag {
@@ -82,7 +82,7 @@ public:
         [[nodiscard]] bool empty() const noexcept { return realEmpty() && qfLen <= 0; }
     };
 
-    // The kinds of LO change (WDSP patch 26).
+    // The kinds of LO change (WDSP patch B3).
     enum class LoChange { Pan = 1, Other = 2, BandJump = 3 };
 
     static constexpr int kDefaultWindow = 5;
@@ -154,7 +154,7 @@ public:
     void setWindow(int window);
 
     // The FFT size (Settings::fftSize; 0 = automatic), live. The plans are
-    // estimated, not measured (WDSP patch 24), so this costs milliseconds and
+    // estimated, not measured (WDSP patch B1), so this costs milliseconds and
     // is safe on the feeding thread; it takes WdspChannel::fftwSetupLock()
     // itself, so it must not be called while a channel build holds that lock
     // for long (AnanRxDsp defers it during a rebuild). Resets the input ring.
