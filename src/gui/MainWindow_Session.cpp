@@ -275,6 +275,15 @@ void MainWindow::refreshRadioTabs()
     QList<RadioTabEntry> picker;
     QString activeId;
     const QJsonArray targets = m_connPanel->connectionTargets();
+    // brick3-angelia: the title bar has less room than upstream's (frequency
+    // readout, DSP and VFO strips), and a tab wider than its strip is clipped
+    // at both ends. With every radio saved at one Location, naming it on the
+    // tab tells nothing, so it is left off (the drawer still lists it).
+    QSet<QString> locations;
+    for (const QJsonValue& value : targets) {
+        locations.insert(value.toObject().value("location").toString());
+    }
+    const bool oneLocation = locations.size() <= 1;
     for (const QJsonValue& value : targets) {
         const QJsonObject target = value.toObject();
         QJsonObject path = target.value("path").toObject();
@@ -288,7 +297,7 @@ void MainWindow::refreshRadioTabs()
         entry.serial = path.value("serial").toString();
         entry.model = path.value("model").toString();
         entry.location = target.value("location").toString();
-        entry.detail = entry.location;
+        entry.detail = oneLocation ? QString() : entry.location;
         entry.transport = path.value("kind").toString() == QLatin1String("smartlink") ? QStringLiteral("SmartLink")
             : path.value("host").toString(QStringLiteral("LAN / USB"));
         entry.canRename = target.value("saved").toBool() && path.value("serial").toString() != SimBackend::demoSerial();
@@ -317,7 +326,12 @@ void MainWindow::refreshRadioTabs()
         if (connected && matchesActive && activeId.isEmpty()) {
             const QString previousModel = entry.model;
             entry.model = m_radioModel.model();
-            if (entry.name.isEmpty() || entry.name == previousModel) {
+            // brick3-angelia: "Last radio" is the placeholder the connection
+            // workspace gives a radio it imports from older settings
+            // (ConnectionWorkspace); the connected tab shows the radio's own
+            // name instead, as before v26.11.3. A name the operator chose stays.
+            if (entry.name.isEmpty() || entry.name == previousModel
+                || entry.name == QLatin1String("Last radio")) {
                 entry.name = m_radioModel.nickname().isEmpty() ? entry.model : m_radioModel.nickname();
             }
             entry.status = m_radioSwitchPhase == QLatin1String("disconnecting") ? RadioTabStatus::Disconnecting : RadioTabStatus::Connected;
